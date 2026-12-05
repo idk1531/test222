@@ -966,6 +966,24 @@ export function clampToDesk(x: number, z: number): { x: number; z: number } {
   );
 }
 
+// ================= 畫質預算（高階裝置拉滿，低記憶體裝置自動保留穩定幀率） =================
+export const RENDER_QUALITY = {
+  desktopPixelRatio: 3,
+  mobilePixelRatio: 2.25,
+  constrainedDesktopPixelRatio: 1.75,
+  constrainedMobilePixelRatio: 1.5,
+  desktopPixelBudget: 24_000_000,
+  mobilePixelBudget: 10_000_000,
+  constrainedPixelBudget: 5_000_000,
+  desktopShadowMap: 4096,
+  mobileShadowMap: 2048,
+  constrainedShadowMap: 1024,
+  maxAnisotropy: 16,
+  desktopDetailMapSize: 512,
+  mobileDetailMapSize: 256,
+  constrainedDetailMapSize: 128,
+} as const;
+
 // ================= 光源（參數集中於此，預留晝夜切換） =================
 export const SUN = {
   color: "#fff5e6",
@@ -973,9 +991,12 @@ export const SUN = {
   intensity: 2.35,
   position: new THREE.Vector3(ROOM.width * 0.34, ROOM.height + 1.5, -ROOM.depth / 2 - 2.1),
   target: new THREE.Vector3(-ROOM.width * 0.08, 0.45, ROOM.depth * 0.22),
-  shadowMap: { desktop: 2048, mobile: 1024 },
-  /** PCFSoft 陰影模糊半徑（桌機較柔） */
-  shadowRadius: { desktop: 7, mobile: 4 },
+  shadowMap: {
+    desktop: RENDER_QUALITY.desktopShadowMap,
+    mobile: RENDER_QUALITY.mobileShadowMap,
+  },
+  /** PCFSoft 柔化半徑；提高解析度後收窄濾鏡，保留清晰接觸陰影。 */
+  shadowRadius: { desktop: 3, mobile: 2 },
 };
 export const SUN_SHADOW_CAMERA = {
   left: -ROOM.width * 0.78,
@@ -1137,31 +1158,108 @@ export const PALETTE = {
   paper: "#faf7ee",
 };
 
-// 畫質分級（手機自動降級）
+// 畫質分級：同時考慮輸出像素預算、GPU 陰影成本及低記憶體裝置。
 export interface SceneQuality {
   mobile: boolean;
+  constrained: boolean;
+  /** 由 pixel budget 與實際 viewport 尺寸推導的 renderer pixel ratio */
   pixelRatio: number;
+  /** 單邊最大 pixel ratio；ResizeObserver 可在容器尺寸變動時重新套用預算 */
+  pixelRatioCap: number;
+  pixelBudget: number;
   shadowMap: number;
+  textureAnisotropy: number;
+  detailMapSize: number;
   lightShafts: boolean;
   dust: boolean;
 }
 
-export function detectQuality(): SceneQuality {
-  const coarse =
-    typeof window !== "undefined" &&
-    window.matchMedia("(pointer: coarse)").matches;
-  const small =
-    typeof window !== "undefined" &&
-    Math.min(window.innerWidth, window.innerHeight) < 700;
-  const mobile = coarse || small;
-  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+export interface SceneQualityInput {
+  mobile: boolean;
+  devicePixelRatio: number;
+  width: number;
+  height: number;
+  deviceMemory?: number;
+  hardwareConcurrency?: number;
+}
+
+/** 依 viewport 長寬及像素預算計算 renderer pixel ratio，避免高 DPR 螢幕爆量 render target。 */
+export function pixelRatioForViewport(
+  quality: Pick<SceneQuality, "pixelRatioCap" | "pixelBudget">,
+  width: number,
+  height: number
+): number {
+  if (!(width > 0 && height > 0)) return quality.pixelRatioCap;
+  const budgetRatio = Math.sqrt(quality.pixelBudget / (width * height));
+  return Math.min(quality.pixelRatioCap, budgetRatio);
+}
+
+/** 純函式方便在無 DOM 測試 desktop/mobile 與低記憶體分級。 */
+export function resolveSceneQuality(input: SceneQualityInput): SceneQuality {
+  const memory = input.deviceMemory;
+  const cores = input.hardwareConcurrency;
+  const constrained =
+    (typeof memory === "number" && Number.isFinite(memory) && memory <= 4) ||
+    (typeof cores === "number" && Number.isFinite(cores) && cores <= 4);
+  const devicePixelRatio = Number.isFinite(input.devicePixelRatio) && input.devicePixelRatio > 0
+    ? input.devicePixelRatio
+    : 1;
+  const width = Number.isFinite(input.width) && input.width > 0 ? input.width : 1;
+  const height = Number.isFinite(input.height) && input.height > 0 ? input.height : 1;
+  const pixelBudget = constrained
+    ? RENDER_QUALITY.constrainedPixelBudget
+    : input.mobile
+      ? RENDER_QUALITY.mobilePixelBudget
+      : RENDER_QUALITY.desktopPixelBudget;
+  const ratioCeiling = constrained
+    ? input.mobile
+      ? RENDER_QUALITY.constrainedMobilePixelRatio
+      : RENDER_QUALITY.constrainedDesktopPixelRatio
+    : input.mobile
+      ? RENDER_QUALITY.mobilePixelRatio
+      : RENDER_QUALITY.desktopPixelRatio;
+  const pixelRatioCap = Math.min(devicePixelRatio, ratioCeiling);
+
   return {
-    mobile,
-    pixelRatio: Math.min(dpr, mobile ? 1.5 : 2),
-    shadowMap: mobile ? SUN.shadowMap.mobile : SUN.shadowMap.desktop,
-    lightShafts: !mobile,
-    dust: !mobile,
+    mobile: input.mobile,
+    constrained,
+    pixelRatioCap,
+    pixelRatio: pixelRatioForViewport({ pixelRatioCap, pixelBudget }, width, height),
+    pixelBudget,
+    shadowMap: constrained
+      ? RENDER_QUALITY.constrainedShadowMap
+      : input.mobile
+        ? RENDER_QUALITY.mobileShadowMap
+        : RENDER_QUALITY.desktopShadowMap,
+    textureAnisotropy: constrained ? 4 : input.mobile ? 8 : RENDER_QUALITY.maxAnisotropy,
+    detailMapSize: constrained
+      ? RENDER_QUALITY.constrainedDetailMapSize
+      : input.mobile
+        ? RENDER_QUALITY.mobileDetailMapSize
+        : RENDER_QUALITY.desktopDetailMapSize,
+    lightShafts: !input.mobile && !constrained,
+    dust: !input.mobile && !constrained,
   };
+}
+
+export function detectQuality(): SceneQuality {
+  const browser = typeof window !== "undefined" ? window : undefined;
+  const nav = typeof navigator !== "undefined"
+    ? navigator as Navigator & { deviceMemory?: number }
+    : undefined;
+  const coarse =
+    typeof browser?.matchMedia === "function" &&
+    browser.matchMedia("(pointer: coarse)").matches;
+  const small = !!browser && Math.min(browser.innerWidth, browser.innerHeight) < 700;
+
+  return resolveSceneQuality({
+    mobile: coarse || small,
+    devicePixelRatio: browser?.devicePixelRatio || 1,
+    width: browser?.innerWidth || 1,
+    height: browser?.innerHeight || 1,
+    deviceMemory: nav?.deviceMemory,
+    hardwareConcurrency: nav?.hardwareConcurrency,
+  });
 }
 
 // ================= 純函式 helper =================

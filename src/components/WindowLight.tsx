@@ -8,7 +8,7 @@ import { attachPhotoMap } from "@/lib/roomTextures";
 
 /**
  * 窗景綠植＋溫和日光：分層天空、樹冠、灌木、草地；窗框/窗櫺以真實幾何投下軟影。
- * 桌機可選光柱與 ≤200 顆塵埃；手機自動關閉，保留陰影／綠植／天空層次。
+ * 高階桌機可選光柱與 ≤200 顆塵埃；手機及低記憶體裝置自動關閉，保留陰影／綠植／天空層次。
  */
 export const WindowLight: React.FC<{ api: StudySceneApi }> = ({ api }) => {
   useEffect(() => {
@@ -89,7 +89,7 @@ export const WindowLight: React.FC<{ api: StudySceneApi }> = ({ api }) => {
     const skyDisposer = attachPhotoMap(skyMat, "garden", {
       tileable: false,
       tint: "#ffffff", // 全景原圖已具自然亮度，保留山景色階
-      anisotropy: Math.min(8, api.renderer.capabilities.getMaxAnisotropy()),
+      anisotropy: Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy()),
       // 全幅保留山脈、天空與林線；影像比例接近窗景平面，不裁掉山巒層次。
     });
     disposers.push(skyDisposer);

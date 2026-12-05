@@ -33,7 +33,7 @@ function canvasTexture(
   w: number,
   h: number,
   draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void,
-  opts: { srgb?: boolean } = {}
+  opts: { srgb?: boolean; anisotropy?: number } = {}
 ): THREE.CanvasTexture {
   const c = document.createElement("canvas");
   c.width = w;
@@ -42,8 +42,88 @@ function canvasTexture(
   if (ctx) draw(ctx, w, h);
   const tex = new THREE.CanvasTexture(c);
   if (opts.srgb !== false) tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = opts.anisotropy ?? 4;
   return tex;
+}
+
+/** 為照片 albedo 補上低對比的線性凹凸／粗糙度資料，讓大面材質能接住側光。 */
+function drawSurfaceDetail(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  kind: "plaster" | "oak" | "marble",
+  roughness: boolean
+) {
+  const base = roughness ? 247 : 128;
+  ctx.fillStyle = `rgb(${base},${base},${base})`;
+  ctx.fillRect(0, 0, w, h);
+  let seed = (kind === "plaster" ? 0x13579b : kind === "oak" ? 0x2468ac : 0x3579bd) + (roughness ? 7919 : 0);
+  const random = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 0x1_0000_0000;
+  };
+  const ink = roughness ? 0.045 : 0.2;
+
+  if (kind === "oak") {
+    const rows = 6;
+    const rowHeight = h / rows;
+    for (let row = 0; row < rows; row++) {
+      const seam = roughness ? 0.04 : 0.28;
+      ctx.fillStyle = `rgba(18,14,10,${seam})`;
+      ctx.fillRect(0, row * rowHeight, w, Math.max(1, h / 320));
+      ctx.fillRect(((row * 173) % w), row * rowHeight, Math.max(1, w / 320), rowHeight);
+      for (let line = 0; line < Math.max(12, Math.round(w / 18)); line++) {
+        const y = row * rowHeight + random() * rowHeight;
+        ctx.strokeStyle = `rgba(${random() > 0.5 ? "255,255,255" : "22,16,10"},${ink * (0.35 + random() * 0.65)})`;
+        ctx.lineWidth = roughness ? 0.6 : 0.7 + random() * 0.8;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        for (let x = 32; x <= w; x += 32) {
+          ctx.lineTo(x, y + Math.sin(x * 0.018 + line) * (roughness ? 0.5 : 1.8));
+        }
+        ctx.stroke();
+      }
+    }
+    return;
+  }
+
+  const speckles = Math.max(800, Math.round((w * h) / (kind === "plaster" ? 14 : 24)));
+  for (let i = 0; i < speckles; i++) {
+    const light = random() > 0.5;
+    const alpha = (roughness ? 0.035 : kind === "plaster" ? 0.16 : 0.07) * (0.35 + random() * 0.65);
+    ctx.fillStyle = `rgba(${light ? "255,255,255" : "20,18,16"},${alpha})`;
+    const size = kind === "plaster" ? 0.45 + random() * 1.3 : 0.5 + random() * 1.8;
+    ctx.fillRect(random() * w, random() * h, size, size);
+  }
+  if (kind === "plaster") {
+    const dabs = Math.max(60, Math.round((w * h) / 1100));
+    for (let i = 0; i < dabs; i++) {
+      ctx.fillStyle = `rgba(${random() > 0.5 ? "255,255,255" : "36,30,24"},${roughness ? 0.018 : 0.075})`;
+      ctx.beginPath();
+      ctx.ellipse(random() * w, random() * h, 1 + random() * 3, 0.6 + random() * 2, random() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function makeSurfaceDetailMaps(
+  kind: "plaster" | "oak" | "marble",
+  size: number,
+  repeat: readonly [number, number],
+  anisotropy: number
+): { bump: THREE.CanvasTexture; roughness: THREE.CanvasTexture } {
+  const make = (roughness: boolean) => {
+    const texture = canvasTexture(
+      size,
+      size,
+      (ctx, w, h) => drawSurfaceDetail(ctx, w, h, kind, roughness),
+      { srgb: false, anisotropy }
+    );
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(repeat[0], repeat[1]);
+    return texture;
+  };
+  return { bump: make(false), roughness: make(true) };
 }
 
 /** 細顆粒牆面（米白＋低對比斑點） */
@@ -276,30 +356,51 @@ export const RoomGeometry: React.FC<{
     const wallZ = -D / 2; // 北牆外側
 
     // ---- 貼圖（程序化為退回底，照片 albedo 非阻塞覆蓋） ----
-    const wallTex = canvasTexture(256, 256, drawPlaster);
+    const aniso = Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy());
+    const detailSize = api.quality.detailMapSize;
+    const wallTex = canvasTexture(detailSize, detailSize, drawPlaster, { anisotropy: aniso });
     wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     wallTex.repeat.set(TEXTURES.repeat.wall[0], TEXTURES.repeat.wall[1]);
     disposers.push(() => wallTex.dispose());
 
     const floorIsMarble = TEXTURES.floor === "marble";
-    const floorTex = canvasTexture(512, 512, (c, w, h) =>
-      floorIsMarble ? drawMarble(c, w, h) : drawFloorPlanks(c, w, h)
-    );
-    floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
     const floorRepeat = floorIsMarble
       ? TEXTURES.repeat.floorMarble
       : TEXTURES.repeat.floorOak;
+    const floorTex = canvasTexture(
+      detailSize,
+      detailSize,
+      (c, w, h) => floorIsMarble ? drawMarble(c, w, h) : drawFloorPlanks(c, w, h),
+      { anisotropy: aniso }
+    );
+    floorTex.wrapS = floorTex.wrapT = THREE.RepeatWrapping;
     floorTex.repeat.set(floorRepeat[0], floorRepeat[1]);
     disposers.push(() => floorTex.dispose());
 
-    const marbleTex = canvasTexture(512, 512, drawMarble);
+    const marbleTex = canvasTexture(detailSize, detailSize, drawMarble, { anisotropy: aniso });
     marbleTex.wrapS = marbleTex.wrapT = THREE.RepeatWrapping;
+    marbleTex.repeat.set(TEXTURES.repeat.desk[0], TEXTURES.repeat.desk[1]);
     disposers.push(() => marbleTex.dispose());
+
+    const wallDetail = makeSurfaceDetailMaps("plaster", detailSize, TEXTURES.repeat.wall, aniso);
+    const floorDetail = makeSurfaceDetailMaps(floorIsMarble ? "marble" : "oak", detailSize, floorRepeat, aniso);
+    const deskDetail = makeSurfaceDetailMaps("marble", detailSize, TEXTURES.repeat.desk, aniso);
+    disposers.push(
+      () => wallDetail.bump.dispose(),
+      () => wallDetail.roughness.dispose(),
+      () => floorDetail.bump.dispose(),
+      () => floorDetail.roughness.dispose(),
+      () => deskDetail.bump.dispose(),
+      () => deskDetail.roughness.dispose()
+    );
 
     // ---- 材質 ----
     const wallMat = new THREE.MeshStandardMaterial({
       color: LOOK.wall,
       map: wallTex,
+      bumpMap: wallDetail.bump,
+      bumpScale: 0.024,
+      roughnessMap: wallDetail.roughness,
       roughness: 0.95,
       metalness: 0,
       envMapIntensity: 0.04, // 環境反射只留一點，避免牆面染上窗外綠色
@@ -307,6 +408,9 @@ export const RoomGeometry: React.FC<{
     const floorMat = new THREE.MeshStandardMaterial({
       color: floorIsMarble ? LOOK.floorTint : "#e8d7b8",
       map: floorTex,
+      bumpMap: floorDetail.bump,
+      bumpScale: floorIsMarble ? 0.006 : 0.028,
+      roughnessMap: floorDetail.roughness,
       roughness: floorIsMarble ? MARBLE_ROUGH.floor : 0.72,
       metalness: floorIsMarble ? MARBLE_ROUGH.metalness : 0.02,
     });
@@ -318,6 +422,9 @@ export const RoomGeometry: React.FC<{
     const deskMat = new THREE.MeshStandardMaterial({
       color: LOOK.deskTint,
       map: marbleTex,
+      bumpMap: deskDetail.bump,
+      bumpScale: 0.006,
+      roughnessMap: deskDetail.roughness,
       roughness: MARBLE_ROUGH.desk,
       metalness: MARBLE_ROUGH.metalness,
       envMapIntensity: MARBLE_ROUGH.envIntensityDesk,
@@ -358,8 +465,7 @@ export const RoomGeometry: React.FC<{
       paperRef.current = null;
     });
 
-    // ---- v8.3 照片級 albedo（失敗靜默留程序化版本） ----
-    const aniso = Math.min(8, api.renderer.capabilities.getMaxAnisotropy());
+    // ---- 照片級 albedo（失敗靜默留程序化版本） ----
     const photo = (
       mat: THREE.MeshStandardMaterial,
       key: TextureKey,

@@ -7,6 +7,7 @@ import {
   roomFovFor,
   FIDELITY,
   type SceneQuality,
+  pixelRatioForViewport,
   projectToScreen,
 } from "@/lib/room3d";
 import { attachEnvironment } from "@/lib/roomTextures";
@@ -74,21 +75,36 @@ export const StudyScene: React.FC<StudySceneProps> = ({
       antialias: true,
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(quality.pixelRatio);
+    const renderQuality: SceneQuality = {
+      ...quality,
+      shadowMap: Math.min(quality.shadowMap, renderer.capabilities.maxTextureSize),
+    };
+    const setPixelRatioForSize = (width: number, height: number) => {
+      const pixelRatio = pixelRatioForViewport(quality, width, height);
+      if (
+        Math.abs(pixelRatio - renderQuality.pixelRatio) > 0.001 ||
+        Math.abs(pixelRatio - renderer.getPixelRatio()) > 0.001
+      ) {
+        renderQuality.pixelRatio = pixelRatio;
+        renderer.setPixelRatio(pixelRatio);
+      }
+    };
+    setPixelRatioForSize(container.clientWidth, container.clientHeight);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.96; // v8.6：中性曝光，保留木作暗部與窗光的層次
 
     // ---- scene / camera ----
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#cfc8bc");
-    // 桌機以窗外山景全景產生低強度 PMREM envMap；手機略過以降低初始化成本。
+    // 高階桌機以窗外山景全景產生柔和 PMREM 反射；手機／低記憶體裝置略過。
     let disposeEnv: () => void = () => {};
-    if (FIDELITY.envMap && !quality.mobile) {
-      // 低環境強度避免室內牆面被窗外山景染色，同時保留石材極弱反射。
-      scene.environmentIntensity = 0.12;
+    if (FIDELITY.envMap && !renderQuality.mobile && !renderQuality.constrained) {
+      // 以低但可見的環境強度帶出石材柔反射，不讓整體室內被窗外綠色染偏。
+      scene.environmentIntensity = 0.2;
       disposeEnv = attachEnvironment(renderer, "garden", (env) => {
         scene.environment = env;
       });
@@ -131,6 +147,7 @@ export const StudyScene: React.FC<StudySceneProps> = ({
       const w = container.clientWidth;
       const h = container.clientHeight;
       if (w > 0 && h > 0) {
+        setPixelRatioForSize(w, h);
         renderer.setSize(w, h);
         camera.aspect = w / h;
         // 直式手機需要更寬的垂直視野，否則只看到窗戶的一小角。
@@ -171,7 +188,7 @@ export const StudyScene: React.FC<StudySceneProps> = ({
       renderer,
       dom: canvas,
       container,
-      quality,
+      quality: renderQuality,
       addFrameCallback(fn) {
         frameCallbacks.add(fn);
         return () => {

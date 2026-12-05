@@ -73,7 +73,7 @@ export const RoomFurniture: React.FC<{
         tileable: false,
         srgb: false,
         slot: "alphaMap",
-        anisotropy: Math.min(8, api.renderer.capabilities.getMaxAnisotropy()),
+        anisotropy: Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy()),
       })
     );
 
