@@ -3,7 +3,7 @@
 import React, { useEffect } from "react";
 import * as THREE from "three";
 import type { StudySceneApi } from "./StudyScene";
-import { AMBIENT, PALETTE, ROOM, SHELF, SHELF_INWARD, SHELF_WASH, SUN, SUN_SHADOW_CAMERA, WINDOW, WINDOW_FILL } from "@/lib/room3d";
+import { AMBIENT, PALETTE, ROOM, SUN, SUN_SHADOW_CAMERA, WINDOW, WINDOW_FILL } from "@/lib/room3d";
 import { attachPhotoMap } from "@/lib/roomTextures";
 
 /**
@@ -36,7 +36,7 @@ export const WindowLight: React.FC<{ api: StudySceneApi }> = ({ api }) => {
     sun.target.position.copy(SUN.target);
     sun.castShadow = true;
     sun.shadow.mapSize.set(api.quality.shadowMap, api.quality.shadowMap);
-    // v8.3：光源改由東側進光（書牆在西牆），陰影視錐涵蓋整個房間對角
+    // v8.3：光源由東側進光，陰影視錐涵蓋整個房間對角
     sun.shadow.camera.left = SUN_SHADOW_CAMERA.left;
     sun.shadow.camera.right = SUN_SHADOW_CAMERA.right;
     sun.shadow.camera.top = SUN_SHADOW_CAMERA.top;
@@ -74,15 +74,6 @@ export const WindowLight: React.FC<{ api: StudySceneApi }> = ({ api }) => {
       spot.target.position.set(lightX * 0.85, ROOM.height * 0.3, lightZ + ROOM.depth * 0.25);
       spot.castShadow = false;
       g.add(spot, spot.target);
-    }
-
-    // v8.5：書牆暖色洗牆光（附圖層板下的 LED 溢光）。
-    const washIntensity = api.quality.mobile ? SHELF_WASH.intensityMobile : SHELF_WASH.intensityDesktop;
-    for (const z of SHELF_WASH.z) {
-      const wash = new THREE.PointLight(SHELF_WASH.color, washIntensity, SHELF_WASH.distance, 2);
-      wash.position.set(SHELF.xBack + SHELF_INWARD * SHELF_WASH.xOffset, SHELF_WASH.y, z);
-      wash.castShadow = false;
-      g.add(wash);
     }
 
     // ---- 窗外景片：天空遠景、遠樹冠、中景樹、近灌木、草地 ----

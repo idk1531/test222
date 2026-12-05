@@ -97,7 +97,7 @@ const HIDDEN_REMOTE_POSE: PlayerPose = {
 
 /**
  * 嵌套之城書房：three.js 多層挑空建築 + 真實 HTML 浮層。
- * WebGL：房間/窗景/日光/書桌/書架/3D 書本。HTML：InfiniteCanvas、書封預覽、HUD、分類面板、搖桿。
+ * WebGL：房間/窗景/日光/書桌、嵌套之城側牆書架與桌上／手持書。HTML：InfiniteCanvas、書封預覽、HUD、分類面板、搖桿。
  * 手勢分流：房間空白拖曳環顧；點桌面進俯視工作視角；工作視角 100% 交 InfiniteCanvas；
  * HUD/搖桿/預覽一律 [data-no-orbit]，WASD 對輸入框/IME 不作用。
  */
@@ -543,7 +543,6 @@ export const StudyRoomView: React.FC<StudyRoomViewProps> = (props) => {
                   api={api}
                   objects={state.canvasObjects as any[]}
                   cards={state.cards as CardData[]}
-                  shelfRows={layout.rows.length}
                 />
                 <NestedCityGeometry
                   api={api}
@@ -554,7 +553,6 @@ export const StudyRoomView: React.FC<StudyRoomViewProps> = (props) => {
                 <WindowLight api={api} />
                 <Book3D
                   api={api}
-                  layout={layout}
                   deskBooks={deskBookModels}
                   deskBlankBooks={blankDeskBooks}
                   heldCardId={heldCardId}

@@ -384,7 +384,8 @@ assert.deepEqual(
   CABINET_FOOTPRINT
 );
 assert.ok(COLLIDERS.some((collider) => collider.kind === "desk" && collider.standable === false));
-assert.ok(COLLIDERS.some((collider) => collider.kind === "shelf"));
+assert.ok(!COLLIDERS.some((collider) => collider.kind === "shelf"),
+  "the removed central bookshelf must no longer block movement");
 const chairCollider = COLLIDERS.find((collider) => collider.kind === "chair")!;
 assert.ok(CHAIR.x > chairCollider.minX && CHAIR.x < chairCollider.maxX && CHAIR.z > chairCollider.minZ && CHAIR.z < chairCollider.maxZ);
 const deskEdge = resolveCollision(0, DESK_FOOTPRINT[0].maxZ + 0.1);
@@ -644,23 +645,23 @@ for (const [key, [u, v]] of Object.entries(TEXTURES.repeat)) {
   assert.ok(u > 0 && v > 0, `TEXTURES.repeat.${key} 需為正數`);
 }
 
-// ---- v8.3「完全復刻圖一」幾何斷言 ----
-// P0：書牆搬到西牆（xBack < 0），且距離牆面與 v8.2 相同（只翻符號，不是重寫）
-assert.ok(SHELF.xBack < 0, "書牆保留西側朝向，但作為位於外牆內的自由書牆");
+// ---- 既有書本邏輯佈局與歷史參考機位相容性 ----
+// 書本分類／排序仍沿用西側座標；這些值不再建立主書房中央長書牆的 3D 幾何。
+assert.ok(SHELF.xBack < 0, "書本邏輯佈局保留原有西側座標");
 assert.equal(Math.abs(SHELF.xBack), 5);
-assert.equal(SHELF.width, 28, "書牆需縮短並移入室內，避免沿斜外牆穿出梯形");
-assert.equal(SHELF_INWARD, 1); // 西牆：室內方向 = +X
-// 對照視角：站東南角面向西北 → 左書牆、右窗；且不會被 clampRoomPosition 卡在牆外
+assert.equal(SHELF.width, 28, "保留既有書本邏輯佈局跨度");
+assert.equal(SHELF_INWARD, 1); // 沿用舊的西側邏輯方向
+// 歷史參考機位仍在可行走範圍內，不會被 clampRoomPosition 改寫
 const match = clampRoomPosition(MATCH_VIEW.x, MATCH_VIEW.z);
 assert.equal(match.x, MATCH_VIEW.x);
 assert.equal(match.z, MATCH_VIEW.z);
-// 面向 −45° 時 screen-right ≈ (+X, −Z)：西牆在左、北牆在右
+// 歷史參考 yaw=-45° 時 screen-right 仍約為 (+X, −Z)。
 {
   const yaw = MATCH_VIEW.yaw;
   const forward = forwardFromYawPitch(yaw, 0);
   const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
   assert.ok(right.x > 0.5 && right.z < -0.5, "yaw=-45° 時畫面右方必須同時指向 +X 與 −Z");
-  assert.ok(forward.x < 0 && forward.z < 0, "yaw=-45° 時視線必須望向西北（書牆與窗的交角）");
+  assert.ok(forward.x < 0 && forward.z < 0, "歷史參考 yaw=-45° 時視線須指向西北");
 }
 // 高窗跨越多層挑空；尺寸按初始假設建模，不冒稱由參考圖量得。
 assert.equal(ROOM.height, 16);
@@ -681,14 +682,6 @@ for (const [name, footprint] of [
   assert.ok(roomRectCorners(footprint).every((point) => isCityPointInsideTrapezoid(point)),
     `${name} in the regular study view must stay within the shared trapezoid ground floor`);
 }
-const shelfBounds = {
-  minX: Math.min(SHELF.xBack, shelfFrontX()) - 0.12,
-  maxX: Math.max(SHELF.xBack, shelfFrontX()) + 0.12,
-  minZ: SHELF.z - SHELF.width / 2 - 0.12,
-  maxZ: SHELF.z + SHELF.width / 2 + 0.12,
-};
-assert.ok(roomRectCorners(shelfBounds).every((point) => isCityPointInsideTrapezoid(point)),
-  "the retained free-standing library wall must stay within the narrowing north half of the trapezoid");
 assert.ok(isCityPointInsideTrapezoid(
   { x: CHAIR.x, z: CHAIR.z }, Math.hypot(CHAIR.width / 2, CHAIR.depth / 2)
 ), "the existing study chair and its full plan footprint must remain inside the outer wall");
@@ -699,6 +692,8 @@ const windowEnvelope = [
 assert.ok(windowEnvelope.every((point) => isCityPointInsideTrapezoid(point)),
   "the north window opening must fit between the short-base corner piers");
 const roomGeometrySource = fs.readFileSync(path.join(process.cwd(), "src/components/RoomGeometry.tsx"), "utf8");
+assert.doesNotMatch(roomGeometrySource, /\bSHELF\b|shelfRows|shelfPlank|shelfFrontX/,
+  "the ordinary study-room geometry must not recreate the removed central bookshelf");
 assert.match(roomGeometrySource, /new THREE\.Shape\(\)/);
 assert.match(roomGeometrySource, /NESTED_CITY\.trapezoid\.points/);
 assert.match(roomGeometrySource, /floor\.name = "trapezoid-ground-floor-ABCD"/);
@@ -710,7 +705,7 @@ assert.ok(TEXTURES.floor === "marble", "v8.3 地坪必須切到淺灰大理石")
 assert.ok(MARBLE_ROUGH.desk < 0.45, "桌板需保留柔反射");
 assert.ok(MARBLE_ROUGH.floor > 0.6 && MARBLE_ROUGH.floor <= 1, "地坪需比桌板更霧，避免變成整片鏡面");
 assert.equal(FIDELITY.shelfWallSign, -1);
-// 層板堆疊：最上層板頂 = SHELF.height，往下每 0.335 一排，至少 5 排
+// 邏輯書架尺寸公式供書本佈局相容使用；主書房 3D 場景不繪製層板
 assert.equal(shelfPlankCount(1), 5);
 assert.equal(shelfPlankCount(6), 6);
 assert.ok(Math.abs(shelfPlankY(0, 5) - SHELF.height) < 1e-9);
@@ -718,9 +713,9 @@ assert.ok(Math.abs(shelfPlankY(4, 5) - (SHELF.height - 4 * SHELF.pitch)) < 1e-9)
 for (let r = 1; r < 5; r++) {
   assert.ok(Math.abs(shelfPlankY(r - 1, 5) - shelfPlankY(r, 5) - SHELF.pitch) < 1e-9);
 }
-// 最底層板仍高於腰高檯面（板下看得到檯面與矮擱板）
+// 舊版邏輯排版座標仍維持層板與腰高檯面的相對順序
 assert.ok(shelfPlankY(4, 5) > SHELF.ledge.top + 0.1);
-// 書脊面在牆與室內之間，且朝 +X
+// 書脊方向仍位於保留的邏輯佈局前緣
 assert.ok(shelfFrontX() > SHELF.xBack && shelfFrontX() < 0);
 
 // ---- 多層梯形圖書館：每層四邊完整閉合，偶數層距四邊保留 2 m ----
@@ -821,9 +816,15 @@ assert.ok(shelfFrontX() > SHELF.xBack && shelfFrontX() < 0);
   assert.match(book3DSource, /registerBookCollision/,
     "placed data books must expose solid-body collision boxes");
   assert.match(shelfDecorSource, /registerCollider/,
-    "instanced and individual shelf decor must expose physical bounds");
-  assert.match(shelfDecorSource, /instanceCardIds/,
-    "decorative bookshelf instances must map ray hits to transient blank-book IDs");
+    "retained desk decorations must expose their physical bounds");
+  assert.match(shelfDecorSource, /deskDecorBooks/,
+    "the west return desk keeps its original decorative blank books");
+  assert.doesNotMatch(shelfDecorSource, /new THREE\.InstancedMesh/,
+    "the removed central shelf no longer renders instanced wall books");
+  assert.match(book3DSource, /deskBooks\.forEach/);
+  assert.match(book3DSource, /deskBlankBooks\.forEach/);
+  assert.doesNotMatch(book3DSource, /layout\.rows|categoryLabel/,
+    "stored shelf books and board labels remain data-only in the ordinary 3D room");
   assert.match(studyRoomSource, /makeNestedWallShelfDecorBooks/,
     "StudyRoomView must register wall blanks in the same shared transient source list");
   assert.match(studyRoomSource, /\.\.\.wallDecorBooks/,
@@ -1131,4 +1132,4 @@ console.log("  ✓ 第一人稱 view model：站直不遮畫面，低頭才看�
 }
 console.log("  ✓ 跳躍閘門（工作／輸入／坐下／離地）與角色待機／行走／跳躍／坐下動作");
 
-console.log("ALL ROOM CHECKS PASS (trapezoid library / complete four-sided isosceles corridor rings on every floor / four-side walkable stair flights / even-floor 2 m perimeter clearance / four-sided galleries / open atrium / reading furniture / 360° camera / flight easing / sunlight / projection / SSR quality / textures / shelf and furniture / remote-player AABB / character detail, gait, sprint, jump, sit)");
+console.log("ALL ROOM CHECKS PASS (trapezoid library / complete four-sided isosceles corridor rings on every floor / four-side walkable stair flights / even-floor 2 m perimeter clearance / four-sided galleries / open atrium / reading furniture / 360° camera / flight easing / sunlight / projection / SSR quality / textures / desk decor and furniture / remote-player AABB / character detail, gait, sprint, jump, sit)");

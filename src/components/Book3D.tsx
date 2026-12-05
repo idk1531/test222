@@ -4,18 +4,16 @@ import React, { useEffect } from "react";
 import * as THREE from "three";
 import {
   canvasSizeForPlane,
-  CATEGORY_LABEL_PLANE,
   DESK,
   heldCoverPlaneSize,
   makeColliderBox,
   SHELF,
-  SHELF_INWARD,
   spineLabelLayout,
   spineLabelTextBounds,
   spineTitleGlyphs,
 } from "@/lib/room3d";
 import { canvasCJKFont, ensureCanvasCJKFont } from "@/lib/fonts";
-import type { ShelfLayout, ShelfBookPlacement } from "@/lib/room3d";
+import type { ShelfBookPlacement } from "@/lib/room3d";
 import type { StudyDeskPosition } from "@/lib/study";
 import type { ShelfDecorBook } from "@/lib/shelfDecorBooks";
 import type { StudySceneApi } from "./StudyScene";
@@ -204,22 +202,6 @@ function wrapCanvasText(
     lines[lastIndex] = `${last.join("")}…`;
   }
   return lines;
-}
-
-function fitCanvasFontSize(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-  preferredSize: number,
-  family = canvasCJKFont(),
-  minSize = 8
-): number {
-  for (let size = Math.floor(preferredSize); size >= minSize; size--) {
-    ctx.font = `700 ${size}px ${family}`;
-    if (ctx.measureText(text).width <= maxWidth) return size;
-  }
-  ctx.font = `700 ${minSize}px ${family}`;
-  return minSize;
 }
 
 function makeHeldCover(
@@ -516,15 +498,14 @@ export interface DeskBlankBookModel {
   desk: StudyDeskPosition;
 }
 
-/** 3D 書脊/桌上書 meshes；每本已寫入書以 cardId 導回筆記卡，空書仍只用瞬態 ID。 */
+/** 桌上 3D 書本 meshes；cardId 仍導回筆記卡，空書仍只用瞬態 ID。 */
 export const Book3D: React.FC<{
   api: StudySceneApi;
-  layout: ShelfLayout;
   deskBooks: DeskBookModel[];
   deskBlankBooks: DeskBlankBookModel[];
   heldCardId: string | null;
   titleOf: (id: string) => string;
-}> = ({ api, layout, deskBooks, deskBlankBooks, heldCardId, titleOf }) => {
+}> = ({ api, deskBooks, deskBlankBooks, heldCardId, titleOf }) => {
   useEffect(() => {
     let cancelled = false;
     let attached = false;
@@ -561,57 +542,6 @@ export const Book3D: React.FC<{
           list.forEach((material) => materials.add(material));
         });
       };
-      layout.rows.forEach((row) => {
-        row.boards.forEach((board) => {
-          board.books.forEach((placement) => {
-            if (placement.cardId === heldCardId) return;
-            const book = makeBook(placement, titleOf(placement.cardId));
-            registerBookCollision(book);
-            trackBookMaterials(book);
-            group?.add(book);
-          });
-          // 分類標籤 canvas 與 0.18 × 0.05 m 平面保持相同長寬比。
-          const categoryPlaneW = CATEGORY_LABEL_PLANE.width;
-          const categoryPlaneH = CATEGORY_LABEL_PLANE.height;
-          const canvasSize = canvasSizeForPlane(categoryPlaneW, categoryPlaneH, 160);
-          const textCanvas = document.createElement("canvas");
-          textCanvas.width = canvasSize.width;
-          textCanvas.height = canvasSize.height;
-          const ctx = textCanvas.getContext("2d");
-          if (ctx) {
-            ctx.fillStyle = board.category.color;
-            ctx.fillRect(0, 0, textCanvas.width, textCanvas.height);
-            ctx.fillStyle = "#fffaf0";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            const chars = Array.from(board.category.name);
-            const text = chars.length > 12 ? `${chars.slice(0, 11).join("")}…` : chars.join("");
-            const fontSize = fitCanvasFontSize(ctx, text, textCanvas.width * 0.88, Math.min(56, textCanvas.height * 0.42));
-            ctx.font = `700 ${fontSize}px ${canvasCJKFont()}`;
-            ctx.fillText(text, textCanvas.width / 2, textCanvas.height / 2);
-          }
-          const labelTexture = new THREE.CanvasTexture(textCanvas);
-          labelTexture.colorSpace = THREE.SRGBColorSpace;
-          labelTexture.anisotropy = 4;
-          const labelFaceMat = new THREE.MeshStandardMaterial({ map: labelTexture, roughness: 0.9, side: THREE.DoubleSide });
-          materials.add(labelFaceMat);
-          // 分類櫃板標籤：站在板前緣的小卡（P1 要求保留），面向室內
-          const label = new THREE.Mesh(
-            new THREE.PlaneGeometry(categoryPlaneW, categoryPlaneH),
-            labelFaceMat
-          );
-          label.rotation.y = (-Math.PI / 2) * SHELF.wallSign;
-          label.position.set(
-            layout.frontX + SHELF_INWARD * 0.035,
-            row.plankY + 0.027,
-            board.z0 + SHELF.labelWidth / 2
-          );
-          label.userData.kind = "categoryLabel";
-          label.userData.categoryId = board.category.id;
-          label.castShadow = false;
-          group?.add(label);
-        });
-      });
       deskBooks.forEach(({ placement, yawDeg }) => {
         if (placement.cardId === heldCardId) return;
         const book = makeBook(placement, titleOf(placement.cardId), "desk");
@@ -643,12 +573,12 @@ export const Book3D: React.FC<{
       attached = true;
     })().catch((error: unknown) => {
       disposeGroup();
-      if (!cancelled) console.error("Failed to build shelf book labels", error);
+      if (!cancelled) console.error("Failed to build desk book models", error);
     });
     return () => {
       cancelled = true;
       disposeGroup();
     };
-  }, [api, layout, deskBooks, deskBlankBooks, heldCardId, titleOf]);
+  }, [api, deskBooks, deskBlankBooks, heldCardId, titleOf]);
   return null;
 };
