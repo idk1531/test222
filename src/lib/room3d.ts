@@ -705,12 +705,11 @@ export const CABINET = {
 
 /** 逐項可退步開關（v8.3）：任一 false 只影響該項，其餘照舊。 */
 export const FIDELITY = {
-  shelfWallSign: -1 as -1 | 1, // 書牆所在牆（-1 西牆＝圖一；+1 回 v8.2 東牆）
-  ledge: true, // 腰高長檯面＋矮擱板＋落地書堆
+  shelfWallSign: -1 as -1 | 1, // 書本邏輯佈局與書脊方向沿用西側座標
   blind: "screen" as "screen" | "cloth", // 透光橫紋簾 / v8.2 不透明布簾
   furniture: true, // 皮革單椅／筆電／小物／龜背竹／相框
   envMap: true, // 大理石柔反射（手機自動跳過）
-  decor: true, // 層板間裝飾書／相框／書堆
+  decor: true, // 桌上裝飾書／相框
 };
 
 /**
@@ -727,7 +726,6 @@ export const LOOK = {
   shelfWoodTint: "#c2a181",
   shelfBack: "#6c5a48", // 背板：打光的古銅色石材
   shelfBackTint: "#cfc0ae",
-  ledge: "#4a3a2b",
   valance: "#3a322a", // 窗上深色木簾盒
   bronze: "#2b2520",
   led: "#ffb46b", // 層板燈帶（暖）
@@ -742,14 +740,14 @@ export const LOOK = {
   picMat: "#e3dacb",
 };
 
-// 懸浮薄層板書牆（v8.3：西牆 wallSign=-1；-1＝西牆、+1＝東牆，保留可切換）
-// xBack 為背板面 X；板材自背板往 +X 延伸，層板沿 Z 長 width。
+// 書本分類／排序與書脊所沿用的邏輯佈局尺寸；主書房中央長書牆的 3D 幾何已移除。
+// 保留既有西側座標，避免改動書本／卡片資料與相容的目錄計算。
 const SHELF_CENTER_Z = 0;
-// Keep a long, usable wall of books while moving it away from the sloped exterior wall.
+// Preserve the previous shelf-layout span for stored book placements and directory calculations.
 const SHELF_WIDTH = 28;
 export const SHELF = {
   wallSign: FIDELITY.shelfWallSign,
-  // 室內西側自由書牆位於 x=-5，z 範圍 -14..14，在梯形北端收窄處仍完整落在外牆內。
+  // 保留原先西側書本邏輯佈局範圍（x=-5，z 約 -14..14）。
   z: SHELF_CENTER_Z,
   width: SHELF_WIDTH,
   height: 2.46, // 最上層板「頂面」Y（附圖量測）
@@ -757,7 +755,7 @@ export const SHELF = {
   plank: 0.035, // 板厚
   pitch: 0.335, // 層板間距（v8.5：附圖 5 排，原 4 排 0.40）
   minRows: 5, // 至少 5 排懸浮層板（資料列不足時以空板＋裝飾書補滿）
-  xBack: 5 * FIDELITY.shelfWallSign, // 西側自由書牆背板 X（−5 m）
+  xBack: 5 * FIDELITY.shelfWallSign, // 保留既有書本／裝飾來源的西側 X 座標
   baseY: 0,
   bookDepth: 0.19, // 書本深度（X 向）
   bookGap: 0.006,
@@ -795,7 +793,7 @@ export interface RoomRect {
   maxZ: number;
 }
 
-/** L 形桌板實際 footprint，與 RoomGeometry 的桌板段共用 DESK/SHELF/WINDOW 真相。 */
+/** L 形桌板實際 footprint，與 RoomGeometry 的桌板段共用 DESK/WINDOW 真相。 */
 export const DESK_FOOTPRINT: readonly RoomRect[] = (() => {
   const wallInnerZ = -ROOM.depth / 2 + ROOM.wall;
   const mainMinX = DESK.cx - DESK.width / 2;
@@ -922,24 +920,6 @@ export const WINDOW_FILL = {
   target: new THREE.Vector3(WINDOW.cx - 0.3, 1.2, ROOM.depth * 0.34),
 };
 
-function evenlySpaced(start: number, end: number, count: number): number[] {
-  if (count <= 1) return [(start + end) / 2];
-  return Array.from({ length: count }, (_, i) => start + ((end - start) * i) / (count - 1));
-}
-
-/** 書牆三盞暖光洗牆燈維持原數量與亮度，位置依新書牆長度等分。 */
-const SHELF_WASH_START = SHELF.z - SHELF.width / 2 + 0.55;
-const SHELF_WASH_END = SHELF.z + SHELF.width / 2 - 0.55;
-export const SHELF_WASH = {
-  color: "#ffc28c",
-  intensityDesktop: 0.3,
-  intensityMobile: 0.22,
-  distance: 2.7,
-  z: evenlySpaced(SHELF_WASH_START, SHELF_WASH_END, 3),
-  y: 1.9,
-  xOffset: 0.42,
-};
-
 /** 附圖的橫向百葉：上段遮蔽、下段透空，深色底桿。 */
 export const BLINDS = {
   /** 簾片覆蓋窗洞高度比例（附圖只遮上段，下面整片見景） */
@@ -1051,11 +1031,11 @@ export const TEXTURES: {
 };
 
 /**
- * 對照視角（P6）：站東南角、面向西北，左書牆右窗＝圖一機位。
- * 僅供預覽／驗收截圖使用，不寫入 localStorage、不影響使用者相機。
+ * 歷史對照視角（P6）：保留東南角朝西北的參考機位資料，供相容性測試使用。
+ * 主書房中央書牆已移除；此機位不會套用到使用者相機，也不代表目前場景構圖。
  */
 export const MATCH_VIEW = {
-  // 退到房間東南側，依新房寬／深比例取景，讓「左書牆、中轉角、右窗」完整入鏡。
+  // 保留原先測試用的東南角參考機位，不影響正常房間相機。
   x: ROOM.width * 0.424,
   z: ROOM.depth * 0.418,
   height: 1.52,
@@ -1407,16 +1387,6 @@ const chairHalfZ = (CHAIR.width * chairSin + CHAIR.depth * chairCos) / 2;
 export const COLLIDERS: readonly Aabb[] = [
   ...DESK_FOOTPRINT.map((rect) => ({ ...rect, kind: "desk" as const, bottom: 0, top: DESK.top, standable: false })),
   ...CABINET_FOOTPRINT.map((rect) => ({ ...rect, kind: "cabinet" as const, bottom: 0, top: CABINET.height, standable: false })),
-  {
-    minX: Math.min(SHELF.xBack, shelfFrontX()),
-    maxX: Math.max(SHELF.xBack, shelfFrontX()),
-    minZ: SHELF.z - SHELF.width / 2,
-    maxZ: SHELF.z + SHELF.width / 2,
-    kind: "shelf",
-    bottom: 0,
-    top: SHELF.height,
-    standable: false,
-  },
   {
     minX: CHAIR.x - chairHalfX,
     maxX: CHAIR.x + chairHalfX,

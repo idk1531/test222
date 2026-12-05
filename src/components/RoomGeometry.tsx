@@ -20,13 +20,8 @@ import {
   NESTED_CITY,
   PALETTE,
   ROOM,
-  SHELF,
-  SHELF_INWARD,
   TEXTURES,
   WINDOW,
-  shelfFrontX,
-  shelfPlankCount,
-  shelfPlankY,
   type TextureKey,
 } from "@/lib/room3d";
 import { attachPhotoMap, type AttachOptions } from "@/lib/roomTextures";
@@ -51,31 +46,6 @@ function canvasTexture(
   return tex;
 }
 
-/** 木紋：淺色底＋横向細紋（direction: 紋路沿 X） */
-function drawWood(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  base: string,
-  streak: string
-) {
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 110; i++) {
-    const y = Math.random() * h;
-    ctx.strokeStyle = streak;
-    ctx.globalAlpha = 0.04 + Math.random() * 0.1;
-    ctx.lineWidth = 0.5 + Math.random() * 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    for (let x = 0; x <= w; x += 28) {
-      ctx.lineTo(x, y + Math.sin(x * 0.018 + i * 1.7) * 2.6 + (Math.random() - 0.5) * 1.6);
-    }
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-}
-
 /** 細顆粒牆面（米白＋低對比斑點） */
 function drawPlaster(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillStyle = "#ffffff";
@@ -83,30 +53,6 @@ function drawPlaster(ctx: CanvasRenderingContext2D, w: number, h: number) {
   for (let i = 0; i < 5200; i++) {
     ctx.fillStyle = Math.random() > 0.5 ? "rgba(120,96,64,0.05)" : "rgba(255,255,255,0.06)";
     ctx.fillRect(Math.random() * w, Math.random() * h, 1.4, 1.4);
-  }
-}
-
-/**
- * 深褐微水泥（書牆背牆退回底）。
- * 以中亮暖褐作底、再讓素材 color（#6b5647）乘上去；照片 albedo 載入時 tint 拉回近白。
- */
-function drawMicrocement(ctx: CanvasRenderingContext2D, w: number, h: number) {
-  const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, "#cfc3b4");
-  g.addColorStop(0.45, "#c3b6a6");
-  g.addColorStop(1, "#bcae9d");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
-  for (let i = 0; i < 900; i++) {
-    const r = 6 + Math.random() * 46;
-    ctx.fillStyle = Math.random() > 0.5 ? "rgba(96,74,58,0.045)" : "rgba(255,246,232,0.05)";
-    ctx.beginPath();
-    ctx.arc(Math.random() * w, Math.random() * h, r, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  for (let i = 0; i < 4200; i++) {
-    ctx.fillStyle = `rgba(70,54,42,${0.03 + Math.random() * 0.05})`;
-    ctx.fillRect(Math.random() * w, Math.random() * h, 1.2, 1.2);
   }
 }
 
@@ -165,16 +111,6 @@ function drawMarble(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillStyle = "rgba(120,118,112,0.45)";
   ctx.fillRect(0, 0, w, 1.4);
   ctx.fillRect(w / 2, 0, 1.4, h);
-}
-
-/** 板下暖光暈：由上（亮）到下（透明）的垂直漸層 */
-function drawWarmGlow(ctx: CanvasRenderingContext2D, w: number, h: number) {
-  const g = ctx.createLinearGradient(0, 0, 0, h);
-  g.addColorStop(0, "rgba(255,196,132,0.85)");
-  g.addColorStop(0.35, "rgba(255,168,104,0.38)");
-  g.addColorStop(1, "rgba(255,150,90,0)");
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, w, h);
 }
 
 const DESK_PREVIEW_WIDTH = DESK_PREVIEW_PLANE.width;
@@ -316,44 +252,34 @@ function box(
 }
 
 /**
- * 書房家具與資料內容幾何：
- * - 西側低層真實書牆、可互動 3D 書本、分類標籤與工作桌預覽
- * - 北側高窗玻璃幕牆、桌面／櫃體／椅子與暖色層板燈
- * - 開放梯形地面與書房家具由此元件建立；梯形外牆與等寬走廊由 NestedCityGeometry 管理
+ * 書房環境與家具幾何：北側高窗玻璃幕牆、桌面／櫃體，以及畫布預覽。
+ * 開放梯形地面與書房家具由此元件建立；梯形外牆與等寬走廊由 NestedCityGeometry 管理。
  * 保留既有物件／卡片資料通路，卸載時完整 dispose。
  */
 export const RoomGeometry: React.FC<{
   api: StudySceneApi;
   objects: CanvasObjectData[];
   cards: CardData[];
-  shelfRows: number;
-}> = ({ api, objects, cards, shelfRows }) => {
+}> = ({ api, objects, cards }) => {
   const paperRef = useRef<THREE.Mesh | null>(null);
   const paperTextureRef = useRef<THREE.Texture | null>(null);
 
-  // ---- 靜態幾何（shelfRows 變動才重建） ----
+  // ---- 靜態幾何 ----
   useEffect(() => {
     const group = new THREE.Group();
     api.scene.add(group);
     const disposers: Disposer[] = [];
 
-    const W = ROOM.width;
     const D = ROOM.depth;
     const H = ROOM.height;
     const T = ROOM.wall;
     const wallZ = -D / 2; // 北牆外側
-    const inward = SHELF_INWARD; // 西牆 +1（牆 → 室內）
 
     // ---- 貼圖（程序化為退回底，照片 albedo 非阻塞覆蓋） ----
     const wallTex = canvasTexture(256, 256, drawPlaster);
     wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
     wallTex.repeat.set(TEXTURES.repeat.wall[0], TEXTURES.repeat.wall[1]);
     disposers.push(() => wallTex.dispose());
-
-    const westTex = canvasTexture(512, 512, drawMicrocement);
-    westTex.wrapS = westTex.wrapT = THREE.RepeatWrapping;
-    westTex.repeat.set(TEXTURES.repeat.microcement[0], TEXTURES.repeat.microcement[1]);
-    disposers.push(() => westTex.dispose());
 
     const floorIsMarble = TEXTURES.floor === "marble";
     const floorTex = canvasTexture(512, 512, (c, w, h) =>
@@ -366,17 +292,9 @@ export const RoomGeometry: React.FC<{
     floorTex.repeat.set(floorRepeat[0], floorRepeat[1]);
     disposers.push(() => floorTex.dispose());
 
-    const plankTex = canvasTexture(256, 256, (c, w, h) =>
-      drawWood(c, w, h, "#6e5c4a", "rgba(24,18,12,0.45)")
-    );
-    disposers.push(() => plankTex.dispose());
-
     const marbleTex = canvasTexture(512, 512, drawMarble);
     marbleTex.wrapS = marbleTex.wrapT = THREE.RepeatWrapping;
     disposers.push(() => marbleTex.dispose());
-
-    const glowTex = canvasTexture(64, 128, drawWarmGlow, { srgb: true });
-    disposers.push(() => glowTex.dispose());
 
     // ---- 材質 ----
     const wallMat = new THREE.MeshStandardMaterial({
@@ -385,14 +303,6 @@ export const RoomGeometry: React.FC<{
       roughness: 0.95,
       metalness: 0,
       envMapIntensity: 0.04, // 環境反射只留一點，避免牆面染上窗外綠色
-    });
-    // 書牆背牆：深褐微水泥（color 與程序化底相乘；照片 albedo 載入時 tint 拉回近白）
-    const westMat = new THREE.MeshStandardMaterial({
-      color: LOOK.shelfBack,
-      map: westTex,
-      roughness: 1,
-      metalness: 0,
-      envMapIntensity: 0.015,
     });
     const floorMat = new THREE.MeshStandardMaterial({
       color: floorIsMarble ? LOOK.floorTint : "#e8d7b8",
@@ -418,22 +328,6 @@ export const RoomGeometry: React.FC<{
       metalness: 0.05,
       envMapIntensity: 0.18,
     });
-    // 附圖的層板是近黑胡桃木：albedo 淡木紋 × 深色 tint
-    const plankMat = new THREE.MeshStandardMaterial({
-      color: LOOK.shelfWood,
-      map: plankTex,
-      roughness: 0.52,
-      metalness: 0.03,
-    });
-    // 書牆背板：打光的古銅色石材（附圖層板後方那一面被 LED 洗亮的牆）。
-    const shelfBackMat = new THREE.MeshStandardMaterial({
-      color: LOOK.shelfBack,
-      map: marbleTex,
-      roughness: 0.8,
-      metalness: 0,
-      emissive: new THREE.Color("#5d472f"),
-      emissiveIntensity: 0.07,
-    });
     const charcoalMat = new THREE.MeshStandardMaterial({
       color: LOOK.cabinet,
       roughness: 0.66,
@@ -441,14 +335,6 @@ export const RoomGeometry: React.FC<{
     });
     const doorMat = new THREE.MeshStandardMaterial({ color: LOOK.cabinetDoor, roughness: 0.6, envMapIntensity: 0.2 });
     const darkBarMat = new THREE.MeshStandardMaterial({ color: "#2b2b2b", roughness: 0.6 });
-    // 腰高長檯面：附圖是深色石材板（不是大理石），只有窗側檯面是淺灰石。
-    const ledgeTopMat = new THREE.MeshStandardMaterial({
-      color: LOOK.ledge,
-      map: plankTex,
-      roughness: 0.66,
-      metalness: 0.02,
-      envMapIntensity: 0.05,
-    });
     const initialPaperTexture = canvasTexture(DESK_PREVIEW_CANVAS.width, DESK_PREVIEW_CANVAS.height, (c, w, h) =>
       drawDeskPreview(c, w, h, objects, cards)
     );
@@ -460,17 +346,13 @@ export const RoomGeometry: React.FC<{
     });
     disposers.push(() => {
       wallMat.dispose();
-      westMat.dispose();
       floorMat.dispose();
       deskMat.dispose();
       frameMat.dispose();
-      plankMat.dispose();
       charcoalMat.dispose();
       doorMat.dispose();
       darkBarMat.dispose();
       paperMat.dispose();
-      shelfBackMat.dispose();
-      ledgeTopMat.dispose();
       paperTextureRef.current?.dispose();
       paperTextureRef.current = null;
       paperRef.current = null;
@@ -486,14 +368,6 @@ export const RoomGeometry: React.FC<{
       disposers.push(attachPhotoMap(mat, key, { anisotropy: aniso, ...opts }));
     };
     photo(wallMat, "plaster", { repeat: TEXTURES.repeat.wall, tint: LOOK.wallTint });
-    photo(westMat, "microcement", {
-      repeat: TEXTURES.repeat.microcement,
-      tint: "#cbb49b", // 微水泥 albedo 已是深褐，牆面只需微微提亮
-    });
-    photo(shelfBackMat, "marble", {
-      repeat: [2.6, 1.2],
-      tint: LOOK.shelfBackTint, // 背板要亮：照片 albedo × 近白 tint
-    });
     photo(
       floorMat,
       floorIsMarble ? "marble" : "oak",
@@ -502,7 +376,6 @@ export const RoomGeometry: React.FC<{
         : { repeat: TEXTURES.repeat.floorOak }
     );
     photo(deskMat, "marble", { repeat: TEXTURES.repeat.desk, tint: LOOK.deskTint });
-    photo(plankMat, "walnut", { repeat: TEXTURES.repeat.shelf, tint: LOOK.shelfWoodTint });
 
     // Ground slab follows the actual ABCD exterior footprint; no square floor is drawn outside the building.
     const { A, B, C, D: southWest } = NESTED_CITY.trapezoid.points;
@@ -521,11 +394,7 @@ export const RoomGeometry: React.FC<{
     group.add(floor);
     disposers.push(() => floorGeometry.dispose());
 
-    // 層板燈帶沿用既有暖光材質，供真實書架幾何使用。
-    const ledMat = new THREE.MeshBasicMaterial({ color: LOOK.ledSoft, toneMapped: false });
-    disposers.push(() => ledMat.dispose());
-
-    // 三面保持開放；西側真實書架有獨立石材背板，北側保留落地玻璃幕牆。
+    // 三面保持開放；北側保留落地玻璃幕牆。
 
     // ---- 北牆（開窗洞：四段） ----
     const winL = WINDOW.cx - WINDOW.width / 2;
@@ -826,192 +695,6 @@ export const RoomGeometry: React.FC<{
       });
     }
 
-    // ---- 西牆書牆：懸浮薄層板（無側板／頂板／底座） ----
-    const sx = SHELF.xBack;
-    const planks = shelfPlankCount(shelfRows);
-    const plankLen = SHELF.width;
-    const plankCx = sx + inward * (SHELF.depth / 2);
-    const plankFront = shelfFrontX();
-    for (let r = 0; r < planks; r++) {
-      const py = shelfPlankY(r, planks);
-      // 薄層板：深 0.28 × 厚 0.035 × 沿西牆延伸
-      group.add(
-        box(SHELF.depth, SHELF.plank, plankLen, plankMat, plankCx, py - SHELF.plank / 2, SHELF.z)
-      );
-      // 板底全長暖色 LED（0.018 高）
-      group.add(
-        box(
-          0.012,
-          0.018,
-          plankLen - 0.08,
-          ledMat,
-          plankFront - inward * 0.012,
-          py - SHELF.plank - 0.009,
-          SHELF.z,
-          { cast: false, receive: false }
-        )
-      );
-      // 板下暖光暈（貼在背牆上，0.28 m 高）
-      const glow = new THREE.Mesh(
-        new THREE.PlaneGeometry(plankLen - 0.06, 0.34),
-        new THREE.MeshBasicMaterial({
-          map: glowTex,
-          transparent: true,
-          opacity: 0.32,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-          toneMapped: false,
-        })
-      );
-      glow.rotation.y = inward * (Math.PI / 2); // 面朝室內
-      // 退到木作背板前 1 cm，避免與背板 z-fighting。
-      glow.position.set(SHELF.xBack + inward * 0.024, py - SHELF.plank - 0.17, SHELF.z);
-      glow.castShadow = false;
-      glow.receiveShadow = false;
-      group.add(glow);
-      disposers.push(() => {
-        (glow.material as THREE.Material).dispose();
-      });
-    }
-
-    // ---- 書牆木作框架（附圖：頂封板＋兩端立板＋深色背板，整面像一體成形的木作） ----
-    const frameThickness = 0.045;
-    const frameDepth = SHELF.depth + 0.02;
-    const plankTop = shelfPlankY(0, planks);
-    // 頂封板拉到天花下方 3.5 cm；最上層書（22–26 cm）剛好收在封板下。
-    const frameTop = Math.min(ROOM.height - 0.025, plankTop + 0.1);
-    // 打光的石材背板：附圖層板之間是「被 LED 洗亮的石牆」，不是黑木。
-    group.add(
-      box(
-        0.014,
-        frameTop,
-        SHELF.width,
-        shelfBackMat,
-        sx + inward * 0.007,
-        frameTop / 2,
-        SHELF.z,
-        { cast: false }
-      )
-    );
-    group.add(
-      box(
-        frameDepth,
-        Math.max(0.06, frameTop - plankTop),
-        SHELF.width,
-        plankMat,
-        sx + inward * (frameDepth / 2),
-        (plankTop + frameTop) / 2,
-        SHELF.z,
-        { cast: true }
-      )
-    );
-    // 兩端立板落地：v8.5 只做到 1.18 m，書牆看起來像懸空層板架。
-    for (const zEnd of [SHELF.z - SHELF.width / 2, SHELF.z + SHELF.width / 2 - frameThickness]) {
-      group.add(
-        box(
-          frameDepth,
-          frameTop,
-          frameThickness,
-          plankMat,
-          sx + inward * (frameDepth / 2),
-          frameTop / 2,
-          zEnd + frameThickness / 2,
-          { cast: true }
-        )
-      );
-    }
-    // 頂封板下方的暖色洗牆燈條（附圖天花與書牆交界的柔光）
-    group.add(
-      box(
-        0.014,
-        0.02,
-        SHELF.width - 0.12,
-        ledMat,
-        sx + inward * (frameDepth - 0.02),
-        frameTop - 0.035,
-        SHELF.z,
-        { cast: false, receive: false }
-      )
-    );
-
-    // ---- 腰高長檯面＋檯面下矮擱板（圖一左牆下半） ----
-    if (FIDELITY.ledge) {
-      const L = SHELF.ledge;
-      group.add(
-        box(
-          L.depth,
-          L.thickness,
-          L.z1 - L.z0,
-          ledgeTopMat,
-          sx + inward * (L.depth / 2),
-          L.top - L.thickness / 2,
-          (L.z0 + L.z1) / 2
-        )
-      );
-      // 檯面前緣的近黑木作收邊（附圖的長檯面是石材板＋深色木封邊）
-      group.add(
-        box(
-          0.02,
-          L.thickness,
-          L.z1 - L.z0,
-          plankMat,
-          sx + inward * (L.depth - 0.01),
-          L.top - L.thickness / 2,
-          (L.z0 + L.z1) / 2
-        )
-      );
-      // 檯面下洗牆燈帶（附圖最亮的一條水平光）
-      group.add(
-        box(
-          0.012,
-          0.02,
-          L.z1 - L.z0 - 0.12,
-          ledMat,
-          sx + inward * (L.depth - 0.03),
-          L.top - L.thickness - 0.012,
-          (L.z0 + L.z1) / 2,
-          { cast: false, receive: false }
-        )
-      );
-      // 與沿西牆 L 形檯面（0.78）之間的 14 cm 立面：同一塊大理石，讀成連續檯面的一階
-      group.add(
-        box(
-          L.depth,
-          L.top - DESK.top,
-          0.04,
-          deskMat,
-          sx + inward * (L.depth / 2),
-          DESK.top + (L.top - DESK.top) / 2,
-          L.z0 + 0.02
-        )
-      );
-      const S = SHELF.lowShelf;
-      group.add(
-        box(
-          S.depth,
-          S.thickness,
-          S.z1 - S.z0,
-          plankMat,
-          sx + inward * (S.depth / 2),
-          S.top - S.thickness / 2,
-          (S.z0 + S.z1) / 2
-        )
-      );
-      // 矮擱板下的落地書堆底板
-      group.add(
-        box(
-          S.depth - 0.04,
-          0.02,
-          S.z1 - S.z0 - 0.1,
-          plankMat,
-          sx + inward * ((S.depth - 0.04) / 2),
-          0.01,
-          (S.z0 + S.z1) / 2
-        )
-      );
-    }
-
 
 
     return () => {
@@ -1024,7 +707,7 @@ export const RoomGeometry: React.FC<{
     };
     // objects/cards 變動不走此處（紙面貼圖由下方 effect 更新）
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, shelfRows]);
+  }, [api]);
 
   // ---- 桌面紙面預覽貼圖：畫布物件變動時 debounce 重畫；等待離線自帶的 CJK 字型就緒 ----
   useEffect(() => {
