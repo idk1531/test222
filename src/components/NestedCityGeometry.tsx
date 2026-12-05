@@ -261,6 +261,151 @@ function makeShelfSurfaceTexture(
   return texture;
 }
 
+type GardenSurfaceKind = "stone" | "timber" | "lacquer" | "roofTile";
+type GardenMapChannel = "albedo" | "bump" | "roughness";
+
+interface GardenSurfaceMaps {
+  map: THREE.CanvasTexture;
+  bump: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+}
+
+/** Procedural albedo and linear detail maps keep garden stone, timber and glazed tiles from reading as flat plastic. */
+function makeGardenSurfaceMap(
+  kind: GardenSurfaceKind,
+  channel: GardenMapChannel,
+  size: number,
+  anisotropy: number
+): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const context = canvas.getContext("2d");
+  if (context) {
+    const base = channel === "bump" ? 128 : channel === "roughness" ? 247 : 244;
+    context.fillStyle = `rgb(${base},${base},${base})`;
+    context.fillRect(0, 0, size, size);
+    let seed = (kind.length * 0x12345 + size * 97) >>> 0;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x1_0000_0000;
+    };
+    const style = (light: boolean, strength: number) => {
+      const rgb = channel === "albedo"
+        ? light ? "255,252,244" : "48,37,29"
+        : channel === "bump"
+          ? light ? "255,255,255" : "8,8,8"
+          : light ? "255,255,255" : "30,30,30";
+      const alphaScale = channel === "albedo" ? 0.42 : channel === "bump" ? 0.9 : 0.2;
+      return `rgba(${rgb},${strength * alphaScale})`;
+    };
+
+    if (kind === "stone") {
+      const flecks = Math.max(220, Math.round((size * size) / 34));
+      for (let index = 0; index < flecks; index++) {
+        const light = random() > 0.52;
+        const radiusX = 0.35 + random() * (size / 150);
+        const radiusY = 0.3 + random() * (size / 190);
+        context.fillStyle = style(light, 0.08 + random() * 0.18);
+        context.beginPath();
+        context.ellipse(random() * size, random() * size, radiusX, radiusY, random() * Math.PI, 0, Math.PI * 2);
+        context.fill();
+      }
+    } else if (kind === "timber") {
+      const grainLines = Math.max(18, Math.round(size / 6));
+      context.lineCap = "round";
+      for (let index = 0; index < grainLines; index++) {
+        const y = random() * size;
+        context.strokeStyle = style(random() > 0.56, 0.08 + random() * 0.18);
+        context.lineWidth = 0.45 + random() * (size / 240);
+        context.beginPath();
+        context.moveTo(0, y);
+        for (let x = 32; x <= size; x += 32) {
+          context.lineTo(x, y + Math.sin(x * 0.019 + index * 1.7) * (0.5 + random() * 1.8));
+        }
+        context.stroke();
+        if (index % 16 === 0) {
+          const knotX = random() * size;
+          context.strokeStyle = style(false, 0.11);
+          context.beginPath();
+          context.ellipse(knotX, y, 4 + size / 180, 1.3 + size / 380, 0, 0, Math.PI * 2);
+          context.stroke();
+        }
+      }
+    } else if (kind === "lacquer") {
+      const grainLines = Math.max(12, Math.round(size / 16));
+      context.lineCap = "round";
+      for (let index = 0; index < grainLines; index++) {
+        const x = random() * size;
+        context.strokeStyle = style(random() > 0.58, 0.06 + random() * 0.16);
+        context.lineWidth = 0.45 + random() * (size / 260);
+        context.beginPath();
+        context.moveTo(x, 0);
+        for (let y = 28; y <= size; y += 28) {
+          context.lineTo(x + Math.sin(y * 0.018 + index) * (0.35 + random()), y);
+        }
+        context.stroke();
+      }
+      // A few fine worn brush marks break up the smooth, uniformly lacquered finish.
+      const wornMarks = Math.max(10, Math.round(size / 24));
+      for (let index = 0; index < wornMarks; index++) {
+        context.strokeStyle = style(index % 3 === 0, 0.08);
+        context.lineWidth = 0.5 + random();
+        context.beginPath();
+        context.moveTo(random() * size, random() * size);
+        context.lineTo(random() * size, random() * size);
+        context.stroke();
+      }
+    } else {
+      const rows = 9;
+      const columns = 12;
+      const tileWidth = size / columns;
+      const tileHeight = size / rows;
+      for (let row = 0; row < rows; row++) {
+        const offset = row % 2 === 0 ? 0 : tileWidth / 2;
+        for (let column = -1; column <= columns; column++) {
+          const x = column * tileWidth + offset;
+          const y = row * tileHeight;
+          context.beginPath();
+          context.moveTo(x, y + tileHeight);
+          context.quadraticCurveTo(x + tileWidth * 0.05, y + tileHeight * 0.12, x + tileWidth * 0.5, y + tileHeight * 0.08);
+          context.quadraticCurveTo(x + tileWidth * 0.95, y + tileHeight * 0.12, x + tileWidth, y + tileHeight);
+          context.closePath();
+          context.fillStyle = style(random() > 0.35, 0.08 + random() * 0.12);
+          context.fill();
+          context.strokeStyle = style(false, 0.16 + random() * 0.12);
+          context.lineWidth = Math.max(0.7, size / 440);
+          context.stroke();
+          context.strokeStyle = style(true, 0.1);
+          context.lineWidth = Math.max(0.6, size / 560);
+          context.beginPath();
+          context.moveTo(x + tileWidth * 0.16, y + tileHeight * 0.7);
+          context.quadraticCurveTo(x + tileWidth * 0.5, y + tileHeight * 0.22, x + tileWidth * 0.84, y + tileHeight * 0.7);
+          context.stroke();
+        }
+      }
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = channel === "albedo" ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.anisotropy = anisotropy;
+  return texture;
+}
+
+function makeGardenSurfaceMaps(
+  kind: GardenSurfaceKind,
+  size: number,
+  anisotropy: number
+): GardenSurfaceMaps {
+  return {
+    map: makeGardenSurfaceMap(kind, "albedo", size, anisotropy),
+    bump: makeGardenSurfaceMap(kind, "bump", size, anisotropy),
+    roughness: makeGardenSurfaceMap(kind, "roughness", size, anisotropy),
+  };
+}
+
 function makeWarmShelfGlowTexture(whiteModel: boolean): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
@@ -983,6 +1128,7 @@ function makeChineseRoofGeometry(
 ): THREE.BufferGeometry {
   const subdivisions = 24;
   const positions: number[] = [];
+  const uvs: number[] = [];
   const indices: number[] = [];
   for (let xIndex = 0; xIndex <= subdivisions; xIndex++) {
     const u = (xIndex / subdivisions) * 2 - 1;
@@ -994,6 +1140,7 @@ function makeChineseRoofGeometry(
       const upturnedEave = cornerLift * absU ** 4 * absV ** 4;
       const y = ridgeY - (ridgeY - eaveY) * falloff + upturnedEave + verticalOffset;
       positions.push(center.x + u * width / 2, y, center.z + v * depth / 2);
+      uvs.push((u + 1) / 2, (v + 1) / 2);
     }
   }
   for (let xIndex = 0; xIndex < subdivisions; xIndex++) {
@@ -1007,6 +1154,7 @@ function makeChineseRoofGeometry(
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -1225,9 +1373,164 @@ function addChineseGardenPath(
   }
 }
 
+function addPavilionBench(
+  group: THREE.Group,
+  center: CityPlanPoint,
+  width: number,
+  depth: number,
+  name: string,
+  pavilion: typeof NESTED_CITY_GARDEN.pavilion,
+  seatMaterial: THREE.Material,
+  frameMaterial: THREE.Material,
+) {
+  const seating = pavilion.seating;
+  const floorY = pavilion.platformHeight;
+  const seatTopY = floorY + seating.height;
+  const seatBottomY = seatTopY - seating.thickness;
+  const longAlongX = width >= depth;
+  const longLength = Math.max(width, depth);
+  const legHeight = seatBottomY - floorY;
+  const legInset = seating.legWidth / 2 + 0.025;
+
+  addBox(
+    group,
+    { width, height: seating.thickness, depth },
+    { x: center.x, y: seatTopY - seating.thickness / 2, z: center.z },
+    seatMaterial,
+    `nested-city-garden:pavilion-bench:${name}:seat`,
+    0,
+    false,
+  );
+  for (const side of [-1, 1]) {
+    const apron = longAlongX
+      ? { width: width * 0.82, height: 0.075, depth: 0.075 }
+      : { width: 0.075, height: 0.075, depth: depth * 0.82 };
+    addBox(
+      group,
+      apron,
+      {
+        x: center.x + (longAlongX ? 0 : side * (width / 2 - 0.09)),
+        y: seatBottomY - 0.038,
+        z: center.z + (longAlongX ? side * (depth / 2 - 0.09) : 0),
+      },
+      frameMaterial,
+      `nested-city-garden:pavilion-bench:${name}:apron:${side}`,
+      0,
+      false,
+    );
+  }
+
+  const legCount = Math.max(2, Math.round(longLength / 0.9));
+  for (let index = 0; index < legCount; index++) {
+    const t = index / (legCount - 1);
+    const along = -longLength / 2 + legInset + t * (longLength - legInset * 2);
+    addBox(
+      group,
+      {
+        width: seating.legWidth,
+        height: legHeight,
+        depth: seating.legWidth,
+      },
+      {
+        x: center.x + (longAlongX ? along : 0),
+        y: floorY + legHeight / 2,
+        z: center.z + (longAlongX ? 0 : along),
+      },
+      frameMaterial,
+      `nested-city-garden:pavilion-bench:${name}:leg:${index}`,
+      0,
+      false,
+    );
+  }
+
+  registerCollider(group, makeColliderBox(center, width, depth, floorY, seatTopY));
+}
+
+function addPavilionStoneTable(
+  group: THREE.Group,
+  center: CityPlanPoint,
+  pavilion: typeof NESTED_CITY_GARDEN.pavilion,
+  stoneMaterial: THREE.Material,
+  darkStoneMaterial: THREE.Material,
+) {
+  const table = pavilion.table;
+  const floorY = pavilion.platformHeight;
+  const topY = floorY + table.height;
+  const stemHeight = table.height - table.topThickness - table.footHeight - table.capHeight;
+  const stemBottomY = floorY + table.footHeight;
+  const capBottomY = stemBottomY + stemHeight;
+  const topBottomY = topY - table.topThickness;
+
+  addBox(
+    group,
+    { width: table.footWidth, height: table.footHeight, depth: table.footWidth },
+    { x: center.x, y: floorY + table.footHeight / 2, z: center.z },
+    darkStoneMaterial,
+    "nested-city-garden:pavilion-stone-table:foot",
+    0,
+    false,
+  );
+  addGardenCylinder(
+    group,
+    center,
+    table.stemRadius * 0.94,
+    table.stemRadius,
+    stemHeight,
+    stemBottomY,
+    stoneMaterial,
+    "nested-city-garden:pavilion-stone-table:pedestal",
+    false,
+    16,
+  );
+  addGardenCylinder(
+    group,
+    center,
+    table.capRadius,
+    table.capRadius * 0.82,
+    table.capHeight,
+    capBottomY,
+    darkStoneMaterial,
+    "nested-city-garden:pavilion-stone-table:capital",
+    false,
+    16,
+  );
+  addGardenCylinder(
+    group,
+    center,
+    table.topRadius * 0.96,
+    table.topRadius,
+    table.topThickness,
+    topBottomY,
+    stoneMaterial,
+    "nested-city-garden:pavilion-stone-table:top",
+    false,
+    24,
+  );
+
+  const inlay = new THREE.Mesh(
+    new THREE.TorusGeometry(table.inlayRadius, table.inlayTube, 8, 40),
+    darkStoneMaterial,
+  );
+  inlay.name = "nested-city-garden:pavilion-stone-table:inlaid-ring";
+  inlay.rotation.x = Math.PI / 2;
+  inlay.position.set(center.x, topY + 0.002, center.z);
+  inlay.castShadow = true;
+  inlay.receiveShadow = true;
+  group.add(inlay);
+
+  registerCollider(group, makeColliderBox(
+    center,
+    table.topRadius * 2,
+    table.topRadius * 2,
+    floorY,
+    topY,
+  ));
+}
+
 function addChineseGardenPavilion(
   group: THREE.Group,
   stoneMaterial: THREE.Material,
+  darkStoneMaterial: THREE.Material,
   timberMaterial: THREE.Material,
   darkTimberMaterial: THREE.Material,
   pillarMaterial: THREE.Material,
@@ -1297,6 +1600,53 @@ function addChineseGardenPavilion(
     registerCollider(group, stepCollider);
     lowerStepTop = step.topY;
   }
+
+  const seating = pavilion.seating;
+  const benches = [
+    {
+      name: "north",
+      center: { x: center.x, z: center.z - seating.endInsetZ },
+      width: seating.endLength,
+      depth: seating.depth,
+    },
+    {
+      name: "south-left",
+      center: { x: center.x - seating.entrySegmentOffsetX, z: center.z + seating.endInsetZ },
+      width: seating.entrySegmentLength,
+      depth: seating.depth,
+    },
+    {
+      name: "south-right",
+      center: { x: center.x + seating.entrySegmentOffsetX, z: center.z + seating.endInsetZ },
+      width: seating.entrySegmentLength,
+      depth: seating.depth,
+    },
+    {
+      name: "west",
+      center: { x: center.x - seating.sideInsetX, z: center.z },
+      width: seating.depth,
+      depth: seating.sideLength,
+    },
+    {
+      name: "east",
+      center: { x: center.x + seating.sideInsetX, z: center.z },
+      width: seating.depth,
+      depth: seating.sideLength,
+    },
+  ];
+  for (const bench of benches) {
+    addPavilionBench(
+      group,
+      bench.center,
+      bench.width,
+      bench.depth,
+      bench.name,
+      pavilion,
+      timberMaterial,
+      darkTimberMaterial,
+    );
+  }
+  addPavilionStoneTable(group, center, pavilion, stoneMaterial, darkStoneMaterial);
 
   const pillarPositions = [
     { x: center.x - pavilion.columnInsetX, z: center.z - pavilion.columnInsetZ },
@@ -1576,6 +1926,7 @@ function addChineseGarden(
   addChineseGardenPavilion(
     garden,
     materials.stone,
+    materials.darkStone,
     materials.timber,
     materials.darkTimber,
     materials.pillar,
@@ -1719,20 +2070,52 @@ export const NestedCityGeometry: React.FC<{
     const leafMaterial = material({
       color: color("#698253"), roughness: 0.9, metalness: 0, envMapIntensity: 0,
     });
-    const gardenStoneMaterial = material({ color: color("#a99b82"), roughness: 0.88, metalness: 0.01 });
-    const gardenDarkStoneMaterial = material({ color: color("#4c5b56"), roughness: 0.76, metalness: 0.06 });
-    const gardenGravelMaterial = material({ color: color("#827760"), roughness: 0.98, metalness: 0 });
-    const gardenPavingMaterial = material({ color: color("#c1b18e"), roughness: 0.9, metalness: 0 });
-    const gardenTimberMaterial = material({ color: color("#986743"), roughness: 0.72, metalness: 0.02 });
-    const gardenDarkTimberMaterial = material({ color: color("#50382a"), roughness: 0.76, metalness: 0.02 });
-    const gardenPillarMaterial = material({ color: color("#873f31"), roughness: 0.62, metalness: 0.02 });
+    const gardenAnisotropy = Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy());
+    const gardenOwnedTextures: THREE.Texture[] = [];
+    const makeGardenMaps = (kind: GardenSurfaceKind) => {
+      const maps = makeGardenSurfaceMaps(kind, api.quality.detailMapSize, gardenAnisotropy);
+      gardenOwnedTextures.push(maps.map, maps.bump, maps.roughness);
+      return maps;
+    };
+    const stoneMaps = whiteModel ? null : makeGardenMaps("stone");
+    const timberMaps = whiteModel ? null : makeGardenMaps("timber");
+    const lacquerMaps = whiteModel ? null : makeGardenMaps("lacquer");
+    const roofTileMaps = whiteModel ? null : makeGardenMaps("roofTile");
+
+    const applyGardenMaps = (surface: THREE.MeshStandardMaterial, maps: GardenSurfaceMaps, bumpScale: number) => {
+      surface.map = maps.map;
+      surface.bumpMap = maps.bump;
+      surface.bumpScale = bumpScale;
+      surface.roughnessMap = maps.roughness;
+      surface.needsUpdate = true;
+    };
+    const gardenStoneMaterial = material({ color: color("#a99b82"), roughness: 0.94, metalness: 0, envMapIntensity: 0.06 });
+    const gardenDarkStoneMaterial = material({ color: color("#4c5b56"), roughness: 0.94, metalness: 0, envMapIntensity: 0.06 });
+    const gardenGravelMaterial = material({ color: color("#827760"), roughness: 1, metalness: 0, envMapIntensity: 0.02 });
+    const gardenPavingMaterial = material({ color: color("#c1b18e"), roughness: 0.96, metalness: 0, envMapIntensity: 0.06 });
+    const gardenTimberMaterial = material({ color: color("#986743"), roughness: 0.86, metalness: 0, envMapIntensity: 0.04 });
+    const gardenDarkTimberMaterial = material({ color: color("#50382a"), roughness: 0.88, metalness: 0, envMapIntensity: 0.04 });
+    const gardenPillarMaterial = material({ color: color("#873f31"), roughness: 0.84, metalness: 0, envMapIntensity: 0.04 });
     const gardenRoofMaterial = material({
-      color: color("#3f6656"), roughness: 0.48, metalness: 0.12, side: THREE.DoubleSide,
+      color: color("#3f6656"), roughness: 0.82, metalness: 0.01, envMapIntensity: 0.12, side: THREE.DoubleSide,
     });
     const gardenRoofUndersideMaterial = material({
-      color: color("#684832"), roughness: 0.82, metalness: 0.01, side: THREE.DoubleSide,
+      color: color("#684832"), roughness: 0.9, metalness: 0, envMapIntensity: 0.04, side: THREE.DoubleSide,
     });
-    const gardenGoldMaterial = material({ color: color("#b58b4a"), roughness: 0.34, metalness: 0.58 });
+    if (stoneMaps) {
+      applyGardenMaps(gardenStoneMaterial, stoneMaps, 0.045);
+      applyGardenMaps(gardenDarkStoneMaterial, stoneMaps, 0.05);
+      applyGardenMaps(gardenGravelMaterial, stoneMaps, 0.06);
+      applyGardenMaps(gardenPavingMaterial, stoneMaps, 0.035);
+    }
+    if (timberMaps) {
+      applyGardenMaps(gardenTimberMaterial, timberMaps, 0.025);
+      applyGardenMaps(gardenDarkTimberMaterial, timberMaps, 0.028);
+      applyGardenMaps(gardenRoofUndersideMaterial, timberMaps, 0.018);
+    }
+    if (lacquerMaps) applyGardenMaps(gardenPillarMaterial, lacquerMaps, 0.014);
+    if (roofTileMaps) applyGardenMaps(gardenRoofMaterial, roofTileMaps, 0.022);
+    const gardenGoldMaterial = material({ color: color("#a8834b"), roughness: 0.62, metalness: 0.24, envMapIntensity: 0.06 });
     const gardenWaterMaterial = material({
       color: color("#357680"), roughness: 0.2, metalness: 0.12, transparent: true, opacity: 0.88,
       depthWrite: false, side: THREE.DoubleSide,
@@ -1819,6 +2202,7 @@ export const NestedCityGeometry: React.FC<{
       ownedGeometries.forEach((geometry) => geometry.dispose());
       materials.forEach((entry) => entry.dispose());
       ownedTextures.forEach((texture) => texture.dispose());
+      gardenOwnedTextures.forEach((texture) => texture.dispose());
     };
   }, [api, structureOnly, wallDecorBooks, whiteModel]);
 

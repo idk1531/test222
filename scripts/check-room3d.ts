@@ -483,6 +483,19 @@ console.log("  ✓ 四邊各三段可上下行走的樓梯、24 階踏面、平�
   assert.equal(garden.pond.center.x, 0);
   assert.equal(garden.pond.center.z, 0);
   assert.equal(garden.pavilion.center.x, 0);
+  const pavilion = garden.pavilion;
+  const seating = pavilion.seating;
+  const table = pavilion.table;
+  assert.ok(seating.height >= 0.38 && seating.height <= 0.5, "pavilion benches should be at a comfortable seat height");
+  assert.ok(seating.sideInsetX + seating.depth / 2 < pavilion.platformWidth / 2,
+    "side benches must fit within the pavilion deck");
+  assert.ok(seating.endInsetZ + seating.depth / 2 < pavilion.platformDepth / 2,
+    "end benches must fit within the pavilion deck");
+  assert.ok(2 * seating.entrySegmentOffsetX - seating.entrySegmentLength > 1,
+    "the front bench ring must preserve a clear entrance path");
+  assert.ok(table.height > seating.height + 0.2, "the centered stone table must rise above the surrounding benches");
+  assert.ok(table.topRadius < seating.sideInsetX - seating.depth / 2,
+    "the stone table must remain clear of side seating");
   assert.equal(garden.bridge.length > garden.pond.outerRadiusZ * 2, true,
     "the arched bridge must land on both stone pond banks");
   const bridgeStart = nestedCityGardenSurfaceAt(
@@ -514,7 +527,7 @@ console.log("  ✓ 四邊各三段可上下行走的樓梯、24 階踏面、平�
   assert.equal(nestedCityGardenSurfaceAt(0, 8), null,
     "the garden path must not create a false elevated floor outside the bridge and pavilion");
 }
-console.log("  ✓ 中央中式庭園：池塘、拱橋、木亭與景觀全數避開樓梯／平台／側牆書架");
+console.log("  ✓ 中央中式庭園：池塘、拱橋、木亭環形座椅與石桌避開樓梯／平台／側牆書架");
 
 assert.equal(DESK.width, 5.79, "room-area growth must not scale the existing desk");
 assert.equal(DESK_FOOTPRINT[0].maxX - DESK_FOOTPRINT[0].minX, DESK.width);
@@ -1331,4 +1344,4 @@ console.log("  ✓ 第一人稱 view model：站直不遮畫面，低頭才看�
 }
 console.log("  ✓ 跳躍閘門（工作／輸入／坐下／離地）與角色待機／行走／跳躍／坐下動作");
 
-console.log("ALL ROOM CHECKS PASS (trapezoid library / complete four-sided isosceles corridor rings on every floor / four-side walkable stair flights / even-floor 2 m perimeter clearance / four-sided galleries / central Chinese garden and walkable arched bridge / stair, landing, and side-shelf clearances / open atrium / reading furniture / 360° camera / flight easing / sunlight / projection / SSR quality / textures / desk decor and furniture / remote-player AABB / character detail, gait, sprint, jump, sit)");
+console.log("ALL ROOM CHECKS PASS (trapezoid library / complete four-sided isosceles corridor rings on every floor / four-side walkable stair flights / even-floor 2 m perimeter clearance / four-sided galleries / central Chinese garden, walkable arched bridge, pavilion seating ring, and stone table / stair, landing, and side-shelf clearances / open atrium / reading furniture / 360° camera / flight easing / sunlight / projection / SSR quality / textures / desk decor and furniture / remote-player AABB / character detail, gait, sprint, jump, sit)");
