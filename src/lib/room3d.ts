@@ -506,6 +506,87 @@ export const NESTED_CITY = {
   },
 } as const;
 
+/** Central 1F landscape, placed in the shared atrium and kept clear of the four stair runs. */
+export const NESTED_CITY_GARDEN = {
+  pond: {
+    center: { x: 0, z: 0 },
+    outerRadiusX: 4.15,
+    outerRadiusZ: 2.9,
+    waterRadiusX: 3.62,
+    waterRadiusZ: 2.48,
+    rimWidth: 0.42,
+    rimHeight: 0.34,
+    rimSegments: 48,
+    waterY: 0.045,
+  },
+  bridge: {
+    center: { x: 0, z: 0 },
+    width: 1.65,
+    length: 6.55,
+    endHeight: 0.08,
+    crownRise: 0.42,
+    deckThickness: 0.1,
+    treadCount: 19,
+    railOffset: 0.78,
+    railHeight: 0.76,
+  },
+  pavilion: {
+    center: { x: 0, z: -7.9 },
+    platformWidth: 5.4,
+    platformDepth: 4.4,
+    platformHeight: 0.2,
+    platformStoneHeight: 0.12,
+    floorThickness: 0.08,
+    stepWidth: 1.6,
+    stepDepth: 0.44,
+    steps: [
+      { center: { x: 0, z: -5.04 }, topY: 0.1 },
+      { center: { x: 0, z: -5.48 }, topY: 0.2 },
+    ],
+    columnInsetX: 2.15,
+    columnInsetZ: 1.55,
+    columnHeight: 2.72,
+    columnRadius: 0.17,
+    beamY: 2.91,
+    eaveY: 3.08,
+    ridgeY: 4.05,
+    roofCornerLift: 0.4,
+    roofWidth: 6.6,
+    roofDepth: 5.6,
+    roofThickness: 0.14,
+  },
+  paths: [
+    { id: "pavilion-to-pond", center: { x: 0, z: -4.3 }, width: 1.75, length: 2.5 },
+    { id: "pond-to-south-court", center: { x: 0, z: 6.775 }, width: 1.9, length: 7.45 },
+  ],
+  lanterns: [
+    { center: { x: -2.5, z: 4.7 }, height: 1.45 },
+    { center: { x: 2.5, z: 4.7 }, height: 1.45 },
+  ],
+  pines: [
+    { center: { x: -3.1, z: 6.2 }, height: 2.35 },
+    { center: { x: 3.1, z: 6.2 }, height: 2.35 },
+  ],
+} as const;
+
+/** Ground-level garden surfaces; high floors continue to use the original stair and gallery data. */
+export function nestedCityGardenSurfaceAt(x: number, z: number): number | null {
+  const { pavilion, bridge } = NESTED_CITY_GARDEN;
+  for (const step of pavilion.steps) {
+    if (Math.abs(x - step.center.x) <= pavilion.stepWidth / 2 &&
+      Math.abs(z - step.center.z) <= pavilion.stepDepth / 2) return step.topY;
+  }
+  if (Math.abs(x - pavilion.center.x) <= pavilion.platformWidth / 2 &&
+    Math.abs(z - pavilion.center.z) <= pavilion.platformDepth / 2) return pavilion.platformHeight;
+
+  if (Math.abs(x - bridge.center.x) <= bridge.width / 2 &&
+    Math.abs(z - bridge.center.z) <= bridge.length / 2) {
+    const normalizedZ = (z - bridge.center.z) / (bridge.length / 2);
+    return bridge.endHeight + bridge.crownRise * Math.max(0, 1 - normalizedZ ** 2);
+  }
+  return null;
+}
+
 /** Rendered and collidable rail runs share this layout; omitted intervals remain true drop openings. */
 export function nestedCityGuardrailSegments(): CityGalleryGuardrailSegment[] {
   const segments: CityGalleryGuardrailSegment[] = [];
@@ -1511,6 +1592,9 @@ export function groundHeightAt(x: number, z: number, referenceY = 0): number {
   }
   if (stairHeight !== null) return stairHeight;
 
+  const gardenSurface = nestedCityGardenSurfaceAt(x, z);
+  if (gardenSurface !== null && Math.abs(gardenSurface - referenceY) <= MAX_WALKABLE_STEP) return gardenSurface;
+
   const floorCandidates = [
     0,
     ...NESTED_CITY.gallery.floorLayouts.flatMap(({ level, galleryFootprints }) =>
@@ -1544,6 +1628,8 @@ export function floorHeightBelow(
   };
 
   if (isCityPointInsideTrapezoid(point)) consider(0);
+  const gardenSurface = nestedCityGardenSurfaceAt(x, z);
+  if (gardenSurface !== null) consider(gardenSurface);
   for (const { level, galleryFootprints } of NESTED_CITY.gallery.floorLayouts) {
     for (const footprint of galleryFootprints) consider(level, footprint);
   }

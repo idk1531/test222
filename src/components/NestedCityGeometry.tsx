@@ -9,6 +9,8 @@ import {
   nestedCityGuardrailSegments,
   LOOK,
   NESTED_CITY,
+  NESTED_CITY_GARDEN,
+  nestedCityGardenSurfaceAt,
   ROOM,
   SHELF,
   TEXTURES,
@@ -911,6 +913,690 @@ function addGalleryFurniture(
   }
 }
 
+function addGardenCylinder(
+  group: THREE.Group,
+  center: CityPlanPoint,
+  radiusTop: number,
+  radiusBottom: number,
+  height: number,
+  bottomY: number,
+  material: THREE.Material,
+  name: string,
+  collidable = false,
+  radialSegments = 12,
+) {
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(radiusTop, radiusBottom, height, radialSegments),
+    material,
+  );
+  mesh.name = name;
+  mesh.position.set(center.x, bottomY + height / 2, center.z);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  if (collidable) {
+    const radius = Math.max(radiusTop, radiusBottom);
+    registerCollider(group, makeColliderBox(
+      center,
+      radius * 2,
+      radius * 2,
+      bottomY,
+      bottomY + height,
+    ));
+  }
+  return mesh;
+}
+
+function addGardenCircle(
+  group: THREE.Group,
+  center: CityPlanPoint,
+  radiusX: number,
+  radiusZ: number,
+  y: number,
+  material: THREE.Material,
+  name: string,
+  geometry: THREE.BufferGeometry = new THREE.CircleGeometry(1, 64),
+) {
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = name;
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(center.x, y, center.z);
+  mesh.scale.set(radiusX, radiusZ, 1);
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  return mesh;
+}
+
+function makeChineseRoofGeometry(
+  center: CityPlanPoint,
+  width: number,
+  depth: number,
+  eaveY: number,
+  ridgeY: number,
+  cornerLift: number,
+  verticalOffset = 0,
+): THREE.BufferGeometry {
+  const subdivisions = 24;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let xIndex = 0; xIndex <= subdivisions; xIndex++) {
+    const u = (xIndex / subdivisions) * 2 - 1;
+    for (let zIndex = 0; zIndex <= subdivisions; zIndex++) {
+      const v = (zIndex / subdivisions) * 2 - 1;
+      const absU = Math.abs(u);
+      const absV = Math.abs(v);
+      const falloff = Math.min(1, Math.max(absV, absU * 0.45));
+      const upturnedEave = cornerLift * absU ** 4 * absV ** 4;
+      const y = ridgeY - (ridgeY - eaveY) * falloff + upturnedEave + verticalOffset;
+      positions.push(center.x + u * width / 2, y, center.z + v * depth / 2);
+    }
+  }
+  for (let xIndex = 0; xIndex < subdivisions; xIndex++) {
+    for (let zIndex = 0; zIndex < subdivisions; zIndex++) {
+      const a = xIndex * (subdivisions + 1) + zIndex;
+      const b = (xIndex + 1) * (subdivisions + 1) + zIndex;
+      const c = b + 1;
+      const d = a + 1;
+      indices.push(a, d, b, b, d, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+function addChineseGardenPond(
+  group: THREE.Group,
+  stoneMaterial: THREE.Material,
+  darkStoneMaterial: THREE.Material,
+  waterMaterial: THREE.Material,
+  woodMaterial: THREE.Material,
+  lotusMaterial: THREE.Material,
+  flowerMaterial: THREE.Material,
+) {
+  const pond = NESTED_CITY_GARDEN.pond;
+  addGardenCircle(
+    group,
+    pond.center,
+    pond.waterRadiusX + 0.12,
+    pond.waterRadiusZ + 0.12,
+    0.018,
+    darkStoneMaterial,
+    "nested-city-garden:pond-bed",
+  );
+  const copingRing = new THREE.RingGeometry(0.88, 1, 64);
+  addGardenCircle(
+    group,
+    pond.center,
+    pond.outerRadiusX,
+    pond.outerRadiusZ,
+    0.045,
+    stoneMaterial,
+    "nested-city-garden:pond-coping-ring",
+    copingRing,
+  );
+  addGardenCircle(
+    group,
+    pond.center,
+    pond.waterRadiusX,
+    pond.waterRadiusZ,
+    pond.waterY,
+    waterMaterial,
+    "nested-city-garden:lotus-pond-water",
+  );
+
+  const copingBoxes: BoxInstance[] = [];
+  const radiusX = pond.outerRadiusX - pond.rimWidth / 2;
+  const radiusZ = pond.outerRadiusZ - pond.rimWidth / 2;
+  const angleStep = (Math.PI * 2) / pond.rimSegments;
+  for (let index = 0; index < pond.rimSegments; index++) {
+    const angle = (index + 0.5) * angleStep;
+    const center = {
+      x: pond.center.x + radiusX * Math.cos(angle),
+      z: pond.center.z + radiusZ * Math.sin(angle),
+    };
+    const atNorthOrSouthBridge =
+      Math.abs(center.x - NESTED_CITY_GARDEN.bridge.center.x) < NESTED_CITY_GARDEN.bridge.width / 2 + 0.28 &&
+      Math.abs(center.z - NESTED_CITY_GARDEN.bridge.center.z) > pond.outerRadiusZ - pond.rimWidth * 1.4;
+    if (atNorthOrSouthBridge) continue;
+
+    const from = {
+      x: pond.center.x + radiusX * Math.cos(angle - angleStep / 2),
+      z: pond.center.z + radiusZ * Math.sin(angle - angleStep / 2),
+    };
+    const to = {
+      x: pond.center.x + radiusX * Math.cos(angle + angleStep / 2),
+      z: pond.center.z + radiusZ * Math.sin(angle + angleStep / 2),
+    };
+    copingBoxes.push({
+      width: pond.rimWidth,
+      height: pond.rimHeight,
+      depth: Math.hypot(to.x - from.x, to.z - from.z) + 0.05,
+      x: center.x,
+      y: pond.rimHeight / 2,
+      z: center.z,
+      rotationY: segmentYaw({ from, to }),
+    });
+  }
+  addBoxBatch(group, copingBoxes, stoneMaterial, "nested-city-garden:pond-coping-stones");
+
+  const lotusPads = [
+    { x: pond.center.x - 1.55, z: pond.center.z - 0.92, scale: 0.78 },
+    { x: pond.center.x + 1.62, z: pond.center.z + 0.82, scale: 0.9 },
+    { x: pond.center.x - 1.35, z: pond.center.z + 1.35, scale: 0.68 },
+  ];
+  const lotusLeafGeometry = new THREE.CircleGeometry(0.38, 18);
+  const flowerGeometry = new THREE.SphereGeometry(0.13, 12, 8);
+  lotusPads.forEach(({ x, z, scale }, index) => {
+    addGardenCircle(
+      group,
+      { x, z },
+      scale,
+      scale * 0.78,
+      pond.waterY + 0.018,
+      lotusMaterial,
+      `nested-city-garden:lotus-leaf:${index}`,
+      lotusLeafGeometry,
+    );
+    const flower = new THREE.Mesh(flowerGeometry, flowerMaterial);
+    flower.name = `nested-city-garden:lotus-blossom:${index}`;
+    flower.position.set(x + (index % 2 ? 0.12 : -0.08), pond.waterY + 0.16, z + 0.08);
+    flower.scale.set(1, 0.72, 1);
+    flower.castShadow = true;
+    group.add(flower);
+  });
+}
+
+function addChineseGardenBridge(
+  group: THREE.Group,
+  timberMaterial: THREE.Material,
+  darkTimberMaterial: THREE.Material,
+) {
+  const bridge = NESTED_CITY_GARDEN.bridge;
+  const segmentLength = bridge.length / bridge.treadCount;
+  for (let index = 0; index < bridge.treadCount; index++) {
+    const z = bridge.center.z - bridge.length / 2 + (index + 0.5) * segmentLength;
+    const deckTop = nestedCityGardenSurfaceAt(bridge.center.x, z) ?? bridge.endHeight;
+    addBox(
+      group,
+      { width: bridge.width, height: bridge.deckThickness, depth: segmentLength + 0.025 },
+      { x: bridge.center.x, y: deckTop - bridge.deckThickness / 2, z },
+      timberMaterial,
+      `nested-city-garden:arched-bridge-plank:${index}`,
+      0,
+      false,
+    );
+    for (const side of [-1, 1]) {
+      addBox(
+        group,
+        { width: 0.16, height: 0.17, depth: segmentLength + 0.04 },
+        {
+          x: bridge.center.x + side * 0.56,
+          y: deckTop - 0.18,
+          z,
+        },
+        darkTimberMaterial,
+        `nested-city-garden:bridge-stringer:${index}:${side}`,
+        0,
+        false,
+      );
+    }
+  }
+
+  const railPostCount = 9;
+  for (const side of [-1, 1]) {
+    const postPoints: Array<{ z: number; surfaceY: number }> = [];
+    for (let index = 0; index < railPostCount; index++) {
+      const t = index / (railPostCount - 1);
+      const z = bridge.center.z - bridge.length / 2 + t * bridge.length;
+      const surfaceY = nestedCityGardenSurfaceAt(bridge.center.x, z) ?? bridge.endHeight;
+      postPoints.push({ z, surfaceY });
+      addBox(
+        group,
+        { width: 0.09, height: bridge.railHeight * 0.9, depth: 0.09 },
+        {
+          x: bridge.center.x + side * bridge.railOffset,
+          y: surfaceY + bridge.railHeight * 0.45,
+          z,
+        },
+        darkTimberMaterial,
+        `nested-city-garden:bridge-rail-post:${side}:${index}`,
+        0,
+        false,
+      );
+    }
+    for (let index = 0; index < postPoints.length - 1; index++) {
+      const from = postPoints[index];
+      const to = postPoints[index + 1];
+      addBox(
+        group,
+        { width: 0.1, height: 0.09, depth: to.z - from.z + 0.04 },
+        {
+          x: bridge.center.x + side * bridge.railOffset,
+          y: (from.surfaceY + to.surfaceY) / 2 + bridge.railHeight * 0.82,
+          z: (from.z + to.z) / 2,
+        },
+        timberMaterial,
+        `nested-city-garden:bridge-handrail:${side}:${index}`,
+        0,
+        false,
+      );
+    }
+  }
+}
+
+function addChineseGardenPath(
+  group: THREE.Group,
+  path: (typeof NESTED_CITY_GARDEN.paths)[number],
+  gravelMaterial: THREE.Material,
+  pavingMaterial: THREE.Material,
+  index: number,
+) {
+  addBox(
+    group,
+    { width: path.width, height: 0.035, depth: path.length },
+    { x: path.center.x, y: 0.0175, z: path.center.z },
+    gravelMaterial,
+    `nested-city-garden:path-base:${path.id}`,
+    0,
+    false,
+  );
+  const paverCount = Math.max(2, Math.ceil(path.length / 0.72));
+  const paverDepth = path.length / paverCount;
+  for (let step = 0; step < paverCount; step++) {
+    const z = path.center.z - path.length / 2 + (step + 0.5) * paverDepth;
+    addBox(
+      group,
+      { width: path.width * (step % 3 === 0 ? 0.78 : 0.86), height: 0.045, depth: paverDepth * 0.83 },
+      { x: path.center.x, y: 0.055, z },
+      step % 2 === 0 ? pavingMaterial : gravelMaterial,
+      `nested-city-garden:path-paver:${index}:${step}`,
+      step % 2 === 0 ? 0.025 : -0.02,
+      false,
+    );
+  }
+}
+
+function addChineseGardenPavilion(
+  group: THREE.Group,
+  stoneMaterial: THREE.Material,
+  timberMaterial: THREE.Material,
+  darkTimberMaterial: THREE.Material,
+  pillarMaterial: THREE.Material,
+  roofMaterial: THREE.Material,
+  roofUndersideMaterial: THREE.Material,
+  goldMaterial: THREE.Material,
+  lanternGlowMaterial: THREE.Material,
+) {
+  const pavilion = NESTED_CITY_GARDEN.pavilion;
+  const center = pavilion.center;
+  const platform = makeColliderBox(
+    center,
+    pavilion.platformWidth,
+    pavilion.platformDepth,
+    0,
+    pavilion.platformHeight,
+  );
+  platform.standable = true;
+  registerCollider(group, platform);
+  addBox(
+    group,
+    { width: pavilion.platformWidth, height: pavilion.platformStoneHeight, depth: pavilion.platformDepth },
+    { x: center.x, y: pavilion.platformStoneHeight / 2, z: center.z },
+    stoneMaterial,
+    "nested-city-garden:pavilion-stone-plinth",
+    0,
+    false,
+  );
+  addBox(
+    group,
+    {
+      width: pavilion.platformWidth - 0.12,
+      height: pavilion.floorThickness,
+      depth: pavilion.platformDepth - 0.12,
+    },
+    {
+      x: center.x,
+      y: pavilion.platformStoneHeight + pavilion.floorThickness / 2,
+      z: center.z,
+    },
+    timberMaterial,
+    "nested-city-garden:pavilion-timber-floor",
+    0,
+    false,
+  );
+
+  let lowerStepTop = 0;
+  for (const [index, step] of pavilion.steps.entries()) {
+    const height = step.topY - lowerStepTop;
+    addBox(
+      group,
+      { width: pavilion.stepWidth, height, depth: pavilion.stepDepth },
+      { x: step.center.x, y: lowerStepTop + height / 2, z: step.center.z },
+      index === 0 ? darkTimberMaterial : stoneMaterial,
+      `nested-city-garden:pavilion-entry-step:${index}`,
+      0,
+      false,
+    );
+    const stepCollider = makeColliderBox(
+      step.center,
+      pavilion.stepWidth,
+      pavilion.stepDepth,
+      lowerStepTop,
+      step.topY,
+    );
+    stepCollider.standable = true;
+    registerCollider(group, stepCollider);
+    lowerStepTop = step.topY;
+  }
+
+  const pillarPositions = [
+    { x: center.x - pavilion.columnInsetX, z: center.z - pavilion.columnInsetZ },
+    { x: center.x + pavilion.columnInsetX, z: center.z - pavilion.columnInsetZ },
+    { x: center.x - pavilion.columnInsetX, z: center.z + pavilion.columnInsetZ },
+    { x: center.x + pavilion.columnInsetX, z: center.z + pavilion.columnInsetZ },
+  ];
+  pillarPositions.forEach((position, index) => {
+    addGardenCylinder(
+      group,
+      position,
+      pavilion.columnRadius,
+      pavilion.columnRadius * 1.18,
+      pavilion.columnHeight,
+      pavilion.platformHeight,
+      pillarMaterial,
+      `nested-city-garden:pavilion-red-pillar:${index}`,
+      true,
+      14,
+    );
+    addGardenCylinder(
+      group,
+      position,
+      0.25,
+      0.27,
+      0.16,
+      pavilion.platformHeight,
+      stoneMaterial,
+      `nested-city-garden:pavilion-column-base:${index}`,
+      false,
+      12,
+    );
+    addGardenCylinder(
+      group,
+      position,
+      0.26,
+      0.22,
+      0.12,
+      pavilion.beamY - 0.05,
+      timberMaterial,
+      `nested-city-garden:pavilion-column-capital:${index}`,
+      false,
+      12,
+    );
+  });
+
+  const beamHeight = 0.2;
+  const halfColumnX = pavilion.columnInsetX;
+  const halfColumnZ = pavilion.columnInsetZ;
+  addBox(
+    group,
+    { width: halfColumnX * 2 + 0.38, height: beamHeight, depth: 0.22 },
+    { x: center.x, y: pavilion.beamY, z: center.z - halfColumnZ },
+    darkTimberMaterial,
+    "nested-city-garden:pavilion-north-tie-beam",
+    0,
+    false,
+  );
+  addBox(
+    group,
+    { width: halfColumnX * 2 + 0.38, height: beamHeight, depth: 0.22 },
+    { x: center.x, y: pavilion.beamY, z: center.z + halfColumnZ },
+    darkTimberMaterial,
+    "nested-city-garden:pavilion-south-tie-beam",
+    0,
+    false,
+  );
+  for (const side of [-1, 1]) {
+    addBox(
+      group,
+      { width: 0.22, height: beamHeight, depth: halfColumnZ * 2 + 0.3 },
+      { x: center.x + side * halfColumnX, y: pavilion.beamY, z: center.z },
+      darkTimberMaterial,
+      `nested-city-garden:pavilion-side-tie-beam:${side}`,
+      0,
+      false,
+    );
+  }
+
+  const roofTop = makeChineseRoofGeometry(
+    center,
+    pavilion.roofWidth,
+    pavilion.roofDepth,
+    pavilion.eaveY,
+    pavilion.ridgeY,
+    pavilion.roofCornerLift,
+  );
+  const roofUnderside = makeChineseRoofGeometry(
+    center,
+    pavilion.roofWidth,
+    pavilion.roofDepth,
+    pavilion.eaveY,
+    pavilion.ridgeY,
+    pavilion.roofCornerLift,
+    -pavilion.roofThickness,
+  );
+  const roof = new THREE.Mesh(roofTop, roofMaterial);
+  roof.name = "nested-city-garden:pavilion-upturned-hip-roof";
+  roof.castShadow = true;
+  roof.receiveShadow = true;
+  group.add(roof);
+  const underside = new THREE.Mesh(roofUnderside, roofUndersideMaterial);
+  underside.name = "nested-city-garden:pavilion-roof-soffit";
+  underside.castShadow = false;
+  underside.receiveShadow = true;
+  group.add(underside);
+
+  addBox(
+    group,
+    { width: pavilion.roofWidth * 0.48, height: 0.1, depth: 0.18 },
+    { x: center.x, y: pavilion.ridgeY + 0.02, z: center.z },
+    goldMaterial,
+    "nested-city-garden:pavilion-ridge-ornament",
+    0,
+    false,
+  );
+  for (const dx of [-1, 1]) {
+    addGardenCylinder(
+      group,
+      { x: center.x + dx * pavilion.roofWidth * 0.2, z: center.z },
+      0.075,
+      0.1,
+      0.24,
+      pavilion.ridgeY + 0.04,
+      goldMaterial,
+      `nested-city-garden:pavilion-ridge-finial:${dx}`,
+      false,
+      8,
+    );
+  }
+  for (const dx of [-1, 1]) {
+    for (const dz of [-1, 1]) {
+      const finial = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), goldMaterial);
+      finial.name = `nested-city-garden:pavilion-upturned-eave-finial:${dx}:${dz}`;
+      finial.position.set(
+        center.x + dx * pavilion.roofWidth / 2,
+        pavilion.eaveY + pavilion.roofCornerLift,
+        center.z + dz * pavilion.roofDepth / 2,
+      );
+      finial.castShadow = true;
+      group.add(finial);
+    }
+  }
+
+  addGardenCylinder(
+    group,
+    center,
+    0.045,
+    0.045,
+    0.22,
+    pavilion.beamY - 0.22,
+    darkTimberMaterial,
+    "nested-city-garden:pavilion-hanging-lantern-frame",
+    false,
+    10,
+  );
+  const hangingLantern = new THREE.Mesh(new THREE.SphereGeometry(0.23, 14, 10), lanternGlowMaterial);
+  hangingLantern.name = "nested-city-garden:pavilion-hanging-lantern";
+  hangingLantern.position.set(center.x, pavilion.beamY - 0.24, center.z);
+  hangingLantern.scale.set(0.8, 1.1, 0.8);
+  group.add(hangingLantern);
+}
+
+function addChineseGardenLantern(
+  group: THREE.Group,
+  center: CityPlanPoint,
+  height: number,
+  stoneMaterial: THREE.Material,
+  darkTimberMaterial: THREE.Material,
+  glowMaterial: THREE.Material,
+  roofMaterial: THREE.Material,
+  index: number,
+) {
+  const baseHeight = 0.18;
+  const stemHeight = Math.max(0.38, height * 0.34);
+  const chamberHeight = Math.max(0.28, height * 0.24);
+  const roofHeight = 0.2;
+  const stemBottom = baseHeight;
+  const chamberBottom = stemBottom + stemHeight;
+  const roofBottom = chamberBottom + chamberHeight;
+  const roofTop = Math.min(height - 0.1, roofBottom + roofHeight);
+  addGardenCylinder(group, center, 0.27, 0.3, baseHeight, 0, stoneMaterial,
+    `nested-city-garden:stone-lantern:${index}:base`, false, 8);
+  addGardenCylinder(group, center, 0.11, 0.14, stemHeight, stemBottom, darkTimberMaterial,
+    `nested-city-garden:stone-lantern:${index}:stem`, false, 8);
+  addBox(
+    group,
+    { width: 0.42, height: chamberHeight, depth: 0.42 },
+    { x: center.x, y: chamberBottom + chamberHeight / 2, z: center.z },
+    darkTimberMaterial,
+    `nested-city-garden:stone-lantern:${index}:chamber-frame`,
+    0,
+    false,
+  );
+  const lanternGlass = new THREE.Mesh(new THREE.BoxGeometry(0.25, chamberHeight * 0.66, 0.25), glowMaterial);
+  lanternGlass.name = `nested-city-garden:stone-lantern:${index}:warm-glass`;
+  lanternGlass.position.set(center.x, chamberBottom + chamberHeight / 2, center.z);
+  group.add(lanternGlass);
+  const cap = new THREE.Mesh(new THREE.ConeGeometry(0.37, Math.max(0.16, roofTop - roofBottom), 4), roofMaterial);
+  cap.name = `nested-city-garden:stone-lantern:${index}:pagoda-cap`;
+  cap.rotation.y = Math.PI / 4;
+  cap.position.set(center.x, (roofBottom + roofTop) / 2, center.z);
+  cap.castShadow = true;
+  group.add(cap);
+  addGardenCylinder(group, center, 0.06, 0.08, height - roofTop, roofTop, stoneMaterial,
+    `nested-city-garden:stone-lantern:${index}:finial`, false, 8);
+  registerCollider(group, makeColliderBox(center, 0.62, 0.62, 0, height));
+}
+
+function addChineseGardenPine(
+  group: THREE.Group,
+  center: CityPlanPoint,
+  height: number,
+  barkMaterial: THREE.Material,
+  leafMaterial: THREE.Material,
+  index: number,
+) {
+  const trunkHeight = height * 0.42;
+  addGardenCylinder(group, center, 0.1, 0.16, trunkHeight, 0, barkMaterial,
+    `nested-city-garden:pine:${index}:trunk`, true, 9);
+  const tiers = [
+    { base: trunkHeight * 0.48, height: height * 0.39, radius: height * 0.29 },
+    { base: trunkHeight * 0.8, height: height * 0.32, radius: height * 0.24 },
+    { base: trunkHeight * 1.1, height: height * 0.27, radius: height * 0.18 },
+  ];
+  tiers.forEach((tier, tierIndex) => {
+    const crown = new THREE.Mesh(new THREE.ConeGeometry(tier.radius, tier.height, 9), leafMaterial);
+    crown.name = `nested-city-garden:pine:${index}:tier:${tierIndex}`;
+    crown.position.set(center.x, tier.base + tier.height / 2, center.z);
+    crown.rotation.y = (index % 2) * 0.18;
+    crown.castShadow = true;
+    crown.receiveShadow = true;
+    group.add(crown);
+  });
+}
+
+function addChineseGarden(
+  group: THREE.Group,
+  materials: {
+    stone: THREE.Material;
+    darkStone: THREE.Material;
+    gravel: THREE.Material;
+    paving: THREE.Material;
+    timber: THREE.Material;
+    darkTimber: THREE.Material;
+    pillar: THREE.Material;
+    roof: THREE.Material;
+    roofUnderside: THREE.Material;
+    gold: THREE.Material;
+    water: THREE.Material;
+    lotus: THREE.Material;
+    flower: THREE.Material;
+    leaves: THREE.Material;
+    bark: THREE.Material;
+    lanternGlow: THREE.Material;
+  },
+) {
+  const garden = new THREE.Group();
+  garden.name = "nested-city-central-chinese-garden-1F";
+  garden.userData.kind = "nestedCityChineseGarden";
+  garden.userData.floorY = 0;
+  group.add(garden);
+
+  for (const [index, path] of NESTED_CITY_GARDEN.paths.entries()) {
+    addChineseGardenPath(garden, path, materials.gravel, materials.paving, index);
+  }
+  addChineseGardenPond(
+    garden,
+    materials.stone,
+    materials.darkStone,
+    materials.water,
+    materials.timber,
+    materials.lotus,
+    materials.flower,
+  );
+  addChineseGardenBridge(garden, materials.timber, materials.darkTimber);
+  addChineseGardenPavilion(
+    garden,
+    materials.stone,
+    materials.timber,
+    materials.darkTimber,
+    materials.pillar,
+    materials.roof,
+    materials.roofUnderside,
+    materials.gold,
+    materials.lanternGlow,
+  );
+  NESTED_CITY_GARDEN.lanterns.forEach(({ center, height }, index) => {
+    addChineseGardenLantern(
+      garden,
+      center,
+      height,
+      materials.stone,
+      materials.darkTimber,
+      materials.lanternGlow,
+      materials.roof,
+      index,
+    );
+  });
+  NESTED_CITY_GARDEN.pines.forEach(({ center, height }, index) => {
+    addChineseGardenPine(garden, center, height, materials.bark, materials.leaves, index);
+  });
+}
+
 const EMPTY_HIDDEN_WALL_BOOK_IDS: readonly string[] = [];
 
 export const NestedCityGeometry: React.FC<{
@@ -1024,6 +1710,31 @@ export const NestedCityGeometry: React.FC<{
     const leafMaterial = material({
       color: color("#698253"), roughness: 0.9, metalness: 0, envMapIntensity: 0,
     });
+    const gardenStoneMaterial = material({ color: color("#a99b82"), roughness: 0.88, metalness: 0.01 });
+    const gardenDarkStoneMaterial = material({ color: color("#4c5b56"), roughness: 0.76, metalness: 0.06 });
+    const gardenGravelMaterial = material({ color: color("#827760"), roughness: 0.98, metalness: 0 });
+    const gardenPavingMaterial = material({ color: color("#c1b18e"), roughness: 0.9, metalness: 0 });
+    const gardenTimberMaterial = material({ color: color("#986743"), roughness: 0.72, metalness: 0.02 });
+    const gardenDarkTimberMaterial = material({ color: color("#50382a"), roughness: 0.76, metalness: 0.02 });
+    const gardenPillarMaterial = material({ color: color("#873f31"), roughness: 0.62, metalness: 0.02 });
+    const gardenRoofMaterial = material({
+      color: color("#3f6656"), roughness: 0.48, metalness: 0.12, side: THREE.DoubleSide,
+    });
+    const gardenRoofUndersideMaterial = material({
+      color: color("#684832"), roughness: 0.82, metalness: 0.01, side: THREE.DoubleSide,
+    });
+    const gardenGoldMaterial = material({ color: color("#b58b4a"), roughness: 0.34, metalness: 0.58 });
+    const gardenWaterMaterial = material({
+      color: color("#357680"), roughness: 0.2, metalness: 0.12, transparent: true, opacity: 0.88,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
+    const gardenLotusMaterial = material({ color: color("#557d59"), roughness: 0.9, metalness: 0 });
+    const gardenFlowerMaterial = material({ color: color("#efd0d5"), roughness: 0.68, metalness: 0 });
+    const gardenBarkMaterial = material({ color: color("#694a32"), roughness: 0.9, metalness: 0 });
+    const gardenLanternGlowMaterial = material({
+      color: color("#f5bd69"), emissive: color("#f1a542"), emissiveIntensity: whiteModel ? 0.16 : 1.2,
+      roughness: 0.36, metalness: 0,
+    });
 
     const ownedGeometries: THREE.BufferGeometry[] = [];
     addTrapezoidShell(group, wallMaterial);
@@ -1048,6 +1759,24 @@ export const NestedCityGeometry: React.FC<{
     addGalleryStairs(group, stairWoodMaterial, corridorMaterial, darkMaterial);
 
     addGalleryFurniture(group, NESTED_CITY.trapezoid.wallEdges, timberMaterial, tableMetalMaterial, soilMaterial, leafMaterial);
+    addChineseGarden(group, {
+      stone: gardenStoneMaterial,
+      darkStone: gardenDarkStoneMaterial,
+      gravel: gardenGravelMaterial,
+      paving: gardenPavingMaterial,
+      timber: gardenTimberMaterial,
+      darkTimber: gardenDarkTimberMaterial,
+      pillar: gardenPillarMaterial,
+      roof: gardenRoofMaterial,
+      roofUnderside: gardenRoofUndersideMaterial,
+      gold: gardenGoldMaterial,
+      water: gardenWaterMaterial,
+      lotus: gardenLotusMaterial,
+      flower: gardenFlowerMaterial,
+      leaves: leafMaterial,
+      bark: gardenBarkMaterial,
+      lanternGlow: gardenLanternGlowMaterial,
+    });
 
     if (structureOnly) {
       const hemisphere = new THREE.HemisphereLight("#f4f6fa", "#77736c", 2.25);

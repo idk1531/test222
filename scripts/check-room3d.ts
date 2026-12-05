@@ -4,10 +4,10 @@ import path from "node:path";
 import * as THREE from "three";
 import {
   CAMERA, CABINET_FOOTPRINT, CATEGORY_LABEL_PLANE, CHAIR, COLLIDERS, DESK, DESK_FOOTPRINT, DESK_PREVIEW_PLANE, DESK_SNAP, FIDELITY, JUMP,
-  MARBLE_ROUGH, MATCH_VIEW, NESTED_CITY, NESTED_CITY_CAMERA_VIEWS, PLAYER_RADIUS, ROOM, ROOM_AREA_SCALE, ROOM_INTERACTION_RANGE, SHELF, SHELF_INWARD, SIT,
+  MARBLE_ROUGH, MATCH_VIEW, NESTED_CITY, NESTED_CITY_CAMERA_VIEWS, NESTED_CITY_GARDEN, PLAYER_RADIUS, ROOM, ROOM_AREA_SCALE, ROOM_INTERACTION_RANGE, SHELF, SHELF_INWARD, SIT,
   cityTrapezoidCornerFootprint, cityTrapezoidWallBandFootprint, clipCityPolygonToTrapezoid,
   collectSceneColliders, floorHeightBelow, hasWalkableSupport, isCityPointInsidePolygon, isCityPointInsideTrapezoid,
-  colliderOverlapsCircle, makeColliderBox, nestedCityGuardrailSegments, nestedCityInspectionDistance,
+  colliderOverlapsCircle, makeColliderBox, nestedCityGardenSurfaceAt, nestedCityGuardrailSegments, nestedCityInspectionDistance,
   SUN, TEXTURES, WINDOW, canvasSizeForPlane, heldCoverPlaneSize, spineLabelLayout, spineLabelTextBounds, spineTitleGlyphs,
   clampRoomPosition, clampPitchRad, clampHeight, clampToDesk,
   forwardFromYawPitch, easeInOutCubic, groundHeightAt, isWithinSitTrigger, isWithinRoomInteractionRange, projectToScreen, detectQuality,
@@ -346,6 +346,175 @@ assert.deepEqual(
 console.log("  ✓ 每層四邊閉合等腰梯形走廊、偶數層四邊 2 m 淨距、挑空中庭留白");
 console.log("  ✓ 四邊各三段可上下行走的樓梯、24 階踏面、平台與無欄杆落差通道");
 
+// 中式庭園只佔中央 1F 挑空底面；所有景觀、通路與簷頂均避開高樓梯／平台及側牆書架。
+{
+  const garden = NESTED_CITY_GARDEN;
+  const rect = (center: { x: number; z: number }, width: number, depth: number) => [
+    { x: center.x - width / 2, z: center.z - depth / 2 },
+    { x: center.x + width / 2, z: center.z - depth / 2 },
+    { x: center.x + width / 2, z: center.z + depth / 2 },
+    { x: center.x - width / 2, z: center.z + depth / 2 },
+  ];
+  const volumes = [
+    {
+      id: "pond and stone coping",
+      footprint: rect(garden.pond.center, garden.pond.outerRadiusX * 2, garden.pond.outerRadiusZ * 2),
+      minY: 0,
+      maxY: garden.pond.rimHeight,
+    },
+    {
+      id: "arched bridge and handrails",
+      footprint: rect(
+        garden.bridge.center,
+        Math.max(garden.bridge.width, garden.bridge.railOffset * 2 + 0.1),
+        garden.bridge.length,
+      ),
+      minY: 0,
+      maxY: garden.bridge.endHeight + garden.bridge.crownRise + garden.bridge.railHeight + 0.1,
+    },
+    {
+      id: "pavilion and upturned roof",
+      footprint: rect(garden.pavilion.center, garden.pavilion.roofWidth, garden.pavilion.roofDepth),
+      minY: 0,
+      maxY: garden.pavilion.ridgeY + garden.pavilion.roofCornerLift + 0.1,
+    },
+    ...garden.paths.map((path) => ({
+      id: path.id,
+      footprint: rect(path.center, path.width, path.length),
+      minY: 0,
+      maxY: 0.12,
+    })),
+    ...garden.lanterns.map((lantern, index) => ({
+      id: `stone lantern ${index + 1}`,
+      footprint: rect(lantern.center, 0.62, 0.62),
+      minY: 0,
+      maxY: lantern.height,
+    })),
+    ...garden.pines.map((pine, index) => ({
+      id: `ornamental pine ${index + 1}`,
+      footprint: rect(pine.center, 1.5, 1.5),
+      minY: 0,
+      maxY: pine.height,
+    })),
+  ];
+  const segmentDistance = (point: { x: number; z: number }, from: { x: number; z: number }, to: { x: number; z: number }) => {
+    const dx = to.x - from.x;
+    const dz = to.z - from.z;
+    const lengthSq = dx * dx + dz * dz;
+    const t = lengthSq > 0
+      ? Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.z - from.z) * dz) / lengthSq))
+      : 0;
+    return Math.hypot(point.x - from.x - dx * t, point.z - from.z - dz * t);
+  };
+  const polygonsIntersectOrTouch = (first: typeof volumes[number]["footprint"], second: readonly { x: number; z: number }[]) => {
+    const orientation = (a: { x: number; z: number }, b: { x: number; z: number }, c: { x: number; z: number }) =>
+      (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
+    const segmentsIntersect = (
+      a: { x: number; z: number }, b: { x: number; z: number },
+      c: { x: number; z: number }, d: { x: number; z: number },
+    ) => {
+      const epsilon = 1e-9;
+      const onSegment = (from: { x: number; z: number }, to: { x: number; z: number }, point: { x: number; z: number }) =>
+        point.x >= Math.min(from.x, to.x) - epsilon && point.x <= Math.max(from.x, to.x) + epsilon &&
+        point.z >= Math.min(from.z, to.z) - epsilon && point.z <= Math.max(from.z, to.z) + epsilon;
+      const o1 = orientation(a, b, c);
+      const o2 = orientation(a, b, d);
+      const o3 = orientation(c, d, a);
+      const o4 = orientation(c, d, b);
+      const crosses = (first: number, second: number) =>
+        (first > epsilon && second < -epsilon) || (first < -epsilon && second > epsilon);
+      return (crosses(o1, o2) && crosses(o3, o4)) ||
+        (Math.abs(o1) <= epsilon && onSegment(a, b, c)) ||
+        (Math.abs(o2) <= epsilon && onSegment(a, b, d)) ||
+        (Math.abs(o3) <= epsilon && onSegment(c, d, a)) ||
+        (Math.abs(o4) <= epsilon && onSegment(c, d, b));
+    };
+    if (first.some((point) => isCityPointInsidePolygon(point, second)) ||
+      second.some((point) => isCityPointInsidePolygon(point, first))) return true;
+    return first.some((point, index) => second.some((next, nextIndex) =>
+      segmentsIntersect(point, first[(index + 1) % first.length], next, second[(nextIndex + 1) % second.length])));
+  };
+  const polygonDistance = (first: typeof volumes[number]["footprint"], second: readonly { x: number; z: number }[]) => {
+    if (polygonsIntersectOrTouch(first, second)) return 0;
+    let distance = Infinity;
+    for (const point of first) {
+      for (let index = 0; index < second.length; index++) {
+        distance = Math.min(distance, segmentDistance(point, second[index], second[(index + 1) % second.length]));
+      }
+    }
+    for (const point of second) {
+      for (let index = 0; index < first.length; index++) {
+        distance = Math.min(distance, segmentDistance(point, first[index], first[(index + 1) % first.length]));
+      }
+    }
+    return distance;
+  };
+  const stairVolumes = NESTED_CITY.stairs.flights.flatMap((flight) => flight.treads.map((tread) => ({
+    id: `${flight.id} tread ${tread.index + 1}`,
+    footprint: tread.footprint,
+    minY: tread.topHeight - flight.riserHeight,
+    maxY: tread.topHeight + 0.95,
+  }))).concat(NESTED_CITY.stairs.landings.map((landing) => ({
+    id: landing.id,
+    footprint: landing.footprint,
+    minY: landing.level - 0.12,
+    maxY: landing.level + 0.95,
+  })));
+  const levelTwoAtrium = NESTED_CITY.gallery.floorLayouts.find(({ level }) => level === 4)!;
+  const atriumPolygon = levelTwoAtrium.galleryInnerEdges.map(({ from }) => from);
+
+  for (const volume of volumes) {
+    assert.ok(volume.footprint.every((point) => isCityPointInsidePolygon(point, atriumPolygon)),
+      `${volume.id} must stay inside the central atrium footprint`);
+    for (const wall of NESTED_CITY.trapezoid.wallEdges.filter(({ id }) => id === "BC" || id === "AD")) {
+      const minimumWallGap = Math.min(...volume.footprint.map((point) =>
+        (point.x - wall.from.x) * wall.inward.x + (point.z - wall.from.z) * wall.inward.z));
+      assert.ok(minimumWallGap > ROOM.wall + 2,
+        `${volume.id} must remain well clear of the ${wall.id} side-wall bookshelves`);
+    }
+    for (const stair of stairVolumes) {
+      if (volume.maxY < stair.minY || stair.maxY < volume.minY) continue;
+      assert.ok(polygonDistance(volume.footprint, stair.footprint) >= 0.65,
+        `${volume.id} must keep a 0.65 m plan clearance from ${stair.id} wherever their heights overlap`);
+    }
+  }
+
+  assert.equal(garden.pond.center.x, 0);
+  assert.equal(garden.pond.center.z, 0);
+  assert.equal(garden.pavilion.center.x, 0);
+  assert.equal(garden.bridge.length > garden.pond.outerRadiusZ * 2, true,
+    "the arched bridge must land on both stone pond banks");
+  const bridgeStart = nestedCityGardenSurfaceAt(
+    garden.bridge.center.x,
+    garden.bridge.center.z - garden.bridge.length / 2,
+  );
+  const bridgeCrown = nestedCityGardenSurfaceAt(garden.bridge.center.x, garden.bridge.center.z);
+  const bridgeEnd = nestedCityGardenSurfaceAt(
+    garden.bridge.center.x,
+    garden.bridge.center.z + garden.bridge.length / 2,
+  );
+  assert.equal(bridgeStart, garden.bridge.endHeight);
+  assert.equal(bridgeCrown, garden.bridge.endHeight + garden.bridge.crownRise);
+  assert.equal(bridgeEnd, garden.bridge.endHeight);
+  let previousBridgeHeight: number = bridgeStart!;
+  for (let index = 1; index <= 24; index++) {
+    const z = garden.bridge.center.z - garden.bridge.length / 2 + (index / 24) * garden.bridge.length;
+    const nextHeight = groundHeightAt(garden.bridge.center.x, z, previousBridgeHeight);
+    assert.ok(Math.abs(nextHeight - previousBridgeHeight) <= 0.62,
+      "the arched bridge must remain within the normal walkable step height");
+    previousBridgeHeight = nextHeight;
+  }
+  assert.equal(groundHeightAt(garden.pavilion.center.x, garden.pavilion.center.z), garden.pavilion.platformHeight,
+    "the pavilion deck is a supported low step above the 1F floor");
+  for (const step of garden.pavilion.steps) {
+    assert.equal(groundHeightAt(step.center.x, step.center.z), step.topY,
+      "the pavilion entry steps must connect the central path to the raised deck");
+  }
+  assert.equal(nestedCityGardenSurfaceAt(0, 8), null,
+    "the garden path must not create a false elevated floor outside the bridge and pavilion");
+}
+console.log("  ✓ 中央中式庭園：池塘、拱橋、木亭與景觀全數避開樓梯／平台／側牆書架");
+
 assert.equal(DESK.width, 5.79, "room-area growth must not scale the existing desk");
 assert.equal(DESK_FOOTPRINT[0].maxX - DESK_FOOTPRINT[0].minX, DESK.width);
 
@@ -423,10 +592,16 @@ assert.deepEqual(resolveCollision(0, 0, PLAYER_RADIUS, false, false, undefined, 
   "a gap with no railing collider must remain traversable");
 assert.deepEqual(resolveCollision(0, 0, PLAYER_RADIUS, false, false, undefined, undefined, 2, [railingCollider]), { x: 0, z: 0 },
   "a railing collider above the player's head must not block a lower fall");
-assert.equal(groundHeightAt(0, 0), 0);
-assert.equal(floorHeightBelow(0, 0, 8), 0, "an open atrium must expose the ground floor as the fall landing surface");
-assert.equal(hasWalkableSupport(0, 0, 0), true, "the ground floor must support the player");
-assert.equal(hasWalkableSupport(0, 0, 8), false,
+const openAtriumPoint = { x: 0, z: 8 };
+assert.equal(groundHeightAt(0, 0), NESTED_CITY_GARDEN.bridge.endHeight + NESTED_CITY_GARDEN.bridge.crownRise,
+  "the garden bridge crown must be treated as a supported 1F surface");
+assert.equal(floorHeightBelow(0, 0, 8), NESTED_CITY_GARDEN.bridge.endHeight + NESTED_CITY_GARDEN.bridge.crownRise,
+  "a fall above the pond crossing must land on the arched bridge");
+assert.equal(floorHeightBelow(openAtriumPoint.x, openAtriumPoint.z, 8), 0,
+  "the open atrium beside the garden must still expose the ground floor");
+assert.equal(hasWalkableSupport(openAtriumPoint.x, openAtriumPoint.z, 0), true,
+  "the ground floor beside the garden must support the player");
+assert.equal(hasWalkableSupport(openAtriumPoint.x, openAtriumPoint.z, 8), false,
   "an unsupported position above the atrium must trigger a fall even when movement is idle");
 const catchableTread = NESTED_CITY.stairs.flights[0].treads[10];
 assert.equal(
@@ -564,7 +739,7 @@ console.log("  ✓ SIT trigger 半徑、所有樓層椅子碰撞與安全起立"
   const heightBeforeJump = baseHeight;
   let jump = { offset: 0, velocity: JUMP.velocity, onGround: false };
   for (let i = 0; i < 50; i++) jump = stepJump(jump, 0.01);
-  const cameraHeight = groundHeightAt(0, 0) + baseHeight + jump.offset;
+  const cameraHeight = groundHeightAt(openAtriumPoint.x, openAtriumPoint.z) + baseHeight + jump.offset;
   assert.ok(Math.abs(baseHeight - heightBeforeJump) < 1e-6);
   assert.ok(Math.abs(cameraHeight - (baseHeight + jump.offset)) < 1e-9);
   assert.ok(jump.offset > 0);
@@ -578,7 +753,8 @@ console.log("  ✓ 跳躍頂高約 0.56 m、0.5 秒不污染 base height、最�
   let apex = 0;
   for (let i = 0; i < 120 && !verticalJump.onGround; i++) {
     const feetY = verticalJump.floorY + verticalJump.jumpOffset;
-    verticalJump = stepVerticalMotion(verticalJump, 1 / 60, floorHeightBelow(0, 0, feetY));
+    verticalJump = stepVerticalMotion(verticalJump, 1 / 60,
+      floorHeightBelow(openAtriumPoint.x, openAtriumPoint.z, feetY));
     apex = Math.max(apex, verticalJump.jumpOffset);
   }
   assert.ok(Math.abs(apex - 0.56) < 0.02, "new vertical controller preserves the normal jump arc");
@@ -589,7 +765,8 @@ console.log("  ✓ 跳躍頂高約 0.56 m、0.5 秒不污染 base height、最�
   let fallFrames = 0;
   while (!fall.onGround && fallFrames < 180) {
     const feetY = fall.floorY + fall.jumpOffset;
-    fall = stepVerticalMotion(fall, 1 / 60, floorHeightBelow(0, 0, feetY));
+    fall = stepVerticalMotion(fall, 1 / 60,
+      floorHeightBelow(openAtriumPoint.x, openAtriumPoint.z, feetY));
     fallFrames++;
   }
   assert.ok(fallFrames > 1, "an unrailed edge must cause a gravity-driven fall, not a teleport");
@@ -1132,4 +1309,4 @@ console.log("  ✓ 第一人稱 view model：站直不遮畫面，低頭才看�
 }
 console.log("  ✓ 跳躍閘門（工作／輸入／坐下／離地）與角色待機／行走／跳躍／坐下動作");
 
-console.log("ALL ROOM CHECKS PASS (trapezoid library / complete four-sided isosceles corridor rings on every floor / four-side walkable stair flights / even-floor 2 m perimeter clearance / four-sided galleries / open atrium / reading furniture / 360° camera / flight easing / sunlight / projection / SSR quality / textures / desk decor and furniture / remote-player AABB / character detail, gait, sprint, jump, sit)");
+console.log("ALL ROOM CHECKS PASS (trapezoid library / complete four-sided isosceles corridor rings on every floor / four-side walkable stair flights / even-floor 2 m perimeter clearance / four-sided galleries / central Chinese garden and walkable arched bridge / stair, landing, and side-shelf clearances / open atrium / reading furniture / 360° camera / flight easing / sunlight / projection / SSR quality / textures / desk decor and furniture / remote-player AABB / character detail, gait, sprint, jump, sit)");
