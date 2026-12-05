@@ -212,10 +212,14 @@ function offsetPoint(point: CityPlanPoint, direction: CityPlanPoint, distance: n
   return { x: point.x + direction.x * distance, z: point.z + direction.z * distance };
 }
 
-function makeShelfSurfaceTexture(kind: "walnut" | "marble"): THREE.CanvasTexture {
+function makeShelfSurfaceTexture(
+  kind: "walnut" | "marble",
+  size: number,
+  anisotropy: number
+): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const context = canvas.getContext("2d");
   if (context && kind === "walnut") {
     context.fillStyle = "#6e5c4a";
@@ -253,7 +257,7 @@ function makeShelfSurfaceTexture(kind: "walnut" | "marble"): THREE.CanvasTexture
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
   const repeat = kind === "walnut" ? TEXTURES.repeat.shelf : [2.6, 1.2] as const;
   texture.repeat.set(repeat[0], repeat[1]);
-  texture.anisotropy = 4;
+  texture.anisotropy = anisotropy;
   return texture;
 }
 
@@ -1650,8 +1654,13 @@ export const NestedCityGeometry: React.FC<{
     const darkMaterial = material({
       color: color("#343a3e"), roughness: 0.72, metalness: 0.32, envMapIntensity: structureOnly ? 0 : 0.06,
     });
-    const shelfWoodTexture = whiteModel ? null : makeShelfSurfaceTexture("walnut");
-    const shelfBackTexture = whiteModel ? null : makeShelfSurfaceTexture("marble");
+    const shelfAnisotropy = Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy());
+    const shelfWoodTexture = whiteModel
+      ? null
+      : makeShelfSurfaceTexture("walnut", api.quality.detailMapSize, shelfAnisotropy);
+    const shelfBackTexture = whiteModel
+      ? null
+      : makeShelfSurfaceTexture("marble", api.quality.detailMapSize, shelfAnisotropy);
     const shelfGlowTexture = makeWarmShelfGlowTexture(whiteModel);
     const ownedTextures = [shelfGlowTexture, shelfWoodTexture, shelfBackTexture]
       .filter((texture): texture is THREE.CanvasTexture => texture !== null);
@@ -1667,7 +1676,7 @@ export const NestedCityGeometry: React.FC<{
       emissiveIntensity: whiteModel ? 0 : 0.07,
     });
     if (!whiteModel) {
-      const anisotropy = Math.min(8, api.renderer.capabilities.getMaxAnisotropy());
+      const anisotropy = shelfAnisotropy;
       textureDisposers.push(attachPhotoMap(shelfWoodMaterial, "walnut", {
         anisotropy,
         repeat: TEXTURES.repeat.shelf,

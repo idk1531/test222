@@ -8,9 +8,10 @@ import {
   cityTrapezoidCornerFootprint, cityTrapezoidWallBandFootprint, clipCityPolygonToTrapezoid,
   collectSceneColliders, floorHeightBelow, hasWalkableSupport, isCityPointInsidePolygon, isCityPointInsideTrapezoid,
   colliderOverlapsCircle, makeColliderBox, nestedCityGardenSurfaceAt, nestedCityGuardrailSegments, nestedCityInspectionDistance,
-  SUN, TEXTURES, WINDOW, canvasSizeForPlane, heldCoverPlaneSize, spineLabelLayout, spineLabelTextBounds, spineTitleGlyphs,
+  RENDER_QUALITY, SUN, TEXTURES, WINDOW, canvasSizeForPlane, heldCoverPlaneSize, spineLabelLayout, spineLabelTextBounds, spineTitleGlyphs,
   clampRoomPosition, clampPitchRad, clampHeight, clampToDesk,
   forwardFromYawPitch, easeInOutCubic, groundHeightAt, isWithinSitTrigger, isWithinRoomInteractionRange, projectToScreen, detectQuality,
+  pixelRatioForViewport, resolveSceneQuality,
   resolveAirborneSurfaceMove, resolveCollision, nestedCityFloorLabel, shelfFrontX, shelfPlankCount, shelfPlankY, stepJump, roomFovFor, thirdPersonHandOffset,
   yawFromLookDelta, pitchFromLookDelta, resolveThirdPersonCamera, canJump, stepVerticalMotion,
   THIRD_PERSON, firstPersonHeldAnchor, firstPersonViewVisibility, VIEW_MODEL, PLAYER_RADIUS as RADIUS,
@@ -808,7 +809,28 @@ const viewport = { clientWidth: 375, clientHeight: 375 } as HTMLElement;
 const center = projectToScreen(new THREE.Vector3(0, 0, -2), camera, viewport);
 assert.deepEqual(center, { x: 187.5, y: 187.5, visible: true });
 assert.equal(projectToScreen(new THREE.Vector3(0, 0, 2), camera, viewport).visible, false);
-assert.ok(detectQuality().pixelRatio <= 2); // SSR-safe, no browser globals required.
+assert.ok(detectQuality().pixelRatio <= RENDER_QUALITY.desktopPixelRatio); // SSR-safe, no browser globals required.
+const desktopQuality = resolveSceneQuality({
+  mobile: false, devicePixelRatio: 3, width: 2560, height: 1440, deviceMemory: 16, hardwareConcurrency: 12,
+});
+assert.equal(desktopQuality.constrained, false);
+assert.equal(desktopQuality.shadowMap, RENDER_QUALITY.desktopShadowMap);
+assert.ok(desktopQuality.pixelRatio > 2 && desktopQuality.pixelRatio < 3);
+const mobileQuality = resolveSceneQuality({
+  mobile: true, devicePixelRatio: 3, width: 390, height: 844, deviceMemory: 8, hardwareConcurrency: 8,
+});
+assert.equal(mobileQuality.mobile, true);
+assert.equal(mobileQuality.lightShafts, false);
+assert.equal(mobileQuality.shadowMap, RENDER_QUALITY.mobileShadowMap);
+assert.equal(mobileQuality.pixelRatio, RENDER_QUALITY.mobilePixelRatio);
+const constrainedQuality = resolveSceneQuality({
+  mobile: true, devicePixelRatio: 3, width: 430, height: 932, deviceMemory: 4, hardwareConcurrency: 4,
+});
+assert.equal(constrainedQuality.constrained, true);
+assert.equal(constrainedQuality.shadowMap, RENDER_QUALITY.constrainedShadowMap);
+assert.equal(constrainedQuality.detailMapSize, RENDER_QUALITY.constrainedDetailMapSize);
+assert.equal(constrainedQuality.pixelRatio, RENDER_QUALITY.constrainedMobilePixelRatio);
+assert.ok(pixelRatioForViewport({ pixelRatioCap: 3, pixelBudget: 24_000_000 }, 3840, 2160) < 3);
 // ---- v8.2 照片級貼圖介接（public/textures/study-room）----
 assert.equal(TEXTURES.enabled, true);
 assert.ok(!TEXTURES.dir.startsWith("/"), "TEXTURES.dir 必須是相對路徑（assetUrl 負責補 basePath）");

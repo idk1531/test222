@@ -95,7 +95,8 @@ function makeBookLabel(
   title: string,
   color: string,
   thickness: number,
-  height: number
+  height: number,
+  anisotropy = 4
 ): THREE.CanvasTexture {
   const layout = spineLabelLayout({ title, thickness, height });
   const aspectKey = (Math.round(layout.aspect * 1000) / 1000).toFixed(3);
@@ -110,6 +111,10 @@ function makeBookLabel(
     cached.lastUsed = ++spineTextureClock;
     const lease = spineTextureLeases.get(cached.texture);
     if (lease) lease.refs = cached.refs;
+    if (cached.texture.anisotropy !== anisotropy) {
+      cached.texture.anisotropy = anisotropy;
+      cached.texture.needsUpdate = true;
+    }
     return cached.texture;
   }
 
@@ -149,7 +154,7 @@ function makeBookLabel(
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = anisotropy;
   let canCache = true;
   while (spineTextureCache.size >= SPINE_TEXTURE_CACHE_LIMIT) {
     if (!evictLeastRecentlyUsedSpineTexture()) {
@@ -208,7 +213,8 @@ function makeHeldCover(
   title: string,
   accent: string,
   planeW: number,
-  planeH: number
+  planeH: number,
+  anisotropy = 4
 ): THREE.CanvasTexture {
   const canvasSize = canvasSizeForPlane(planeW, planeH, 512);
   const canvas = document.createElement("canvas");
@@ -267,7 +273,7 @@ function makeHeldCover(
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = anisotropy;
   return texture;
 }
 
@@ -373,7 +379,12 @@ export function addPickProxy(
   group.add(proxy);
 }
 
-export function makeBook(placement: ShelfBookPlacement, title: string, place: "shelf" | "desk" | "held" = "shelf"): THREE.Group {
+export function makeBook(
+  placement: ShelfBookPlacement,
+  title: string,
+  place: "shelf" | "desk" | "held" = "shelf",
+  anisotropy = 4
+): THREE.Group {
   const g = new THREE.Group();
   g.position.set(placement.x, placement.y, placement.z);
   const d = Math.max(0.12, placement.height);
@@ -392,7 +403,7 @@ export function makeBook(placement: ShelfBookPlacement, title: string, place: "s
   g.add(book);
   // 書名紙籤貼於書脊；canvas aspect 由 spineLabelLayout 與實體平面共用同一公式。
   const labelLayout = spineLabelLayout({ title, thickness: t, height: d });
-  const labelTexture = makeBookLabel(title, placement.categoryHex || "#e1c797", t, d);
+  const labelTexture = makeBookLabel(title, placement.categoryHex || "#e1c797", t, d, anisotropy);
   const labelMat = new THREE.MeshStandardMaterial({
     map: labelTexture,
     roughness: 0.9,
@@ -415,7 +426,8 @@ export function makeBook(placement: ShelfBookPlacement, title: string, place: "s
       title,
       placement.categoryHex || placement.spineHex || "#d9c7a6",
       coverW,
-      coverH
+      coverH,
+      anisotropy
     );
     const coverMatLabel = new THREE.MeshStandardMaterial({
       map: coverTexture,
@@ -534,6 +546,7 @@ export const Book3D: React.FC<{
       if (cancelled) return;
       group = new THREE.Group();
       group.name = "study-books";
+      const bookAnisotropy = Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy());
       const trackBookMaterials = (book: THREE.Object3D) => {
         book.traverse((object) => {
           const mesh = object as THREE.Mesh;
@@ -544,7 +557,7 @@ export const Book3D: React.FC<{
       };
       deskBooks.forEach(({ placement, yawDeg }) => {
         if (placement.cardId === heldCardId) return;
-        const book = makeBook(placement, titleOf(placement.cardId), "desk");
+        const book = makeBook(placement, titleOf(placement.cardId), "desk", bookAnisotropy);
         const yaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(yawDeg));
         const layFlat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
         book.quaternion.copy(yaw).multiply(layFlat);

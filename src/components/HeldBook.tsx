@@ -45,7 +45,12 @@ export const HeldBook: React.FC<{
       group.scale.setScalar(initial.scale);
       const bookModel = blankBook
         ? makeBlankDecorBook(blankBook, cardId, { x: 0, y: 0, z: 0 }, "held")
-        : makeBook({ ...placement!, x: 0, y: 0, z: 0 }, title, "held");
+        : makeBook(
+            { ...placement!, x: 0, y: 0, z: 0 },
+            title,
+            "held",
+            Math.min(api.quality.textureAnisotropy, api.renderer.capabilities.getMaxAnisotropy())
+          );
       group.add(bookModel);
       // 第一人稱：書下方一定要有手掌／袖口，否則書像浮在半空中。
       if (viewMode === "first") {

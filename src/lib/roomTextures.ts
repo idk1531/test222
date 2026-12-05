@@ -4,8 +4,8 @@
 // 再非同步換上照片級 albedo；載入失敗（無資產、離線、404）就靜默保留程序化版本，
 // 因此本模組不改變 v8.1 的「無外部請求依賴、離線可用」行為契約。
 //
-// 只吃 TEXTURES.files 的 albedo 圖；不做 normal／roughness 圖，避免與
-// 現有 MeshStandardMaterial 參數（roughness／ACES）疊出雙層光照。
+// 照片資產只提供 albedo；大面牆／地板／石材的線性 bump 與 roughness 資料由 RoomGeometry
+// 程序化生成，不從彩色 albedo 直接冒充法線，避免與 MeshStandardMaterial 疊出錯誤光照。
 import * as THREE from "three";
 import { TEXTURES, type TextureKey } from "./room3d";
 
