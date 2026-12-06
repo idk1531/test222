@@ -21,13 +21,21 @@ import {
   type StudyDeskPosition,
 } from "./study";
 import { SCHEMA_VERSION, WorkspaceState, ExportFilePayload } from "./types";
-import { ensureCardPaperModel, migrateCardToV9 } from "./cardPapers";
+import {
+  attachLegacyProcessLogsToCard,
+  ensureCardPaperModel,
+  migrateCardToV10,
+} from "./cardPapers";
 import { applySharedContentOperationsToState, type SharedContentOperation } from "./sharedContent";
 import { getCollaborativeTextAtPath, setCollaborativeTextAtPath } from "./collaborationEditing";
 
-// v9.0：卡片紙面模型。讀取 v8.0/v7.1 備份並遷移；舊 key 保留不刪。
-const STORAGE_KEY = "scinotes-workspace-v9.0";
-const LEGACY_STORAGE_KEYS = ["scinotes-workspace-v8.0", "scinotes-workspace-v7.1"];
+// v10.0：知識系統（＝一個主題，指一項知識）欄位紙與引用模型。讀取 v9.0/v8.0/v7.1 備份並遷移；舊 key 保留不刪。
+const STORAGE_KEY = "scinotes-workspace-v10.0";
+const LEGACY_STORAGE_KEYS = [
+  "scinotes-workspace-v9.0",
+  "scinotes-workspace-v8.0",
+  "scinotes-workspace-v7.1",
+];
 
 /** v7.2：各推理形狀的預設節點主色（與 SHAPE_DEFS.hex 一致；避免 lib → component 相依） */
 const SHAPE_ACCENT_HEX: Record<string, string> = {
@@ -44,12 +52,15 @@ function clone<T>(x: T): T {
 }
 
 function buildSeedState(): WorkspaceState {
+  const logs = clone(SEED_PROCESS_LOGS);
   return ensureStudyState({
     workspace: clone(SEED_WORKSPACE),
-    cards: clone(SEED_CARDS).map(migrateCardToV9),
+    cards: clone(SEED_CARDS).map((raw) =>
+      attachLegacyProcessLogsToCard(raw, migrateCardToV10(raw), logs),
+    ),
     canvasObjects: clone(SEED_CANVAS_OBJECTS),
     relations: clone(SEED_RELATIONS),
-    processLogs: clone(SEED_PROCESS_LOGS),
+    processLogs: logs,
     blindSpots: clone(SEED_BLIND_SPOTS),
     motherTopics: clone(SEED_MOTHER_TOPICS),
     versions: [],
@@ -104,13 +115,15 @@ function migrateCardToV5(card: any): any {
   return c;
 }
 
-/** v5：整套 state 的結構遷移（本機載入與 JSON 匯入共用；export 供測試與外部工具使用） */
+/** 整套 state 的結構遷移（本機載入與 JSON 匯入共用；export 供測試與外部工具使用） */
 export function applySchemaMigrations(s: WorkspaceState): WorkspaceState {
   const next = normalizeState(s);
-  // v5：WHEN 併入 HOW；v8：補齊書房；v9：建立欄位紙索引並把舊敘事遷入首個探究（原欄位保留）。
+  // v5：WHEN 併入 HOW；v8：補齊書房；v10：知識系統欄位紙、系統情境、探究結構、輸出條目與過程日誌遷移（舊欄位保留）。
   return ensureStudyState({
     ...next,
-    cards: (next.cards || []).map((card) => migrateCardToV9(migrateCardToV5(card))),
+    cards: (next.cards || []).map((card) =>
+      attachLegacyProcessLogsToCard(card, migrateCardToV10(migrateCardToV5(card)), next.processLogs),
+    ),
   });
 }
 
@@ -216,7 +229,7 @@ export function applySharedContentOperations(operations: SharedContentOperation[
   if (!operations.length) return;
   setState((current) => {
     const next = applySharedContentOperationsToState(current, operations);
-    return { ...next, cards: (next.cards || []).map(migrateCardToV9) };
+    return { ...next, cards: (next.cards || []).map(migrateCardToV10) };
   }, { allowReadOnly: true });
 }
 
@@ -309,8 +322,12 @@ export const actions = {
           claims: [],
           thoughtPoints: [],
           intuitionTraps: [],
+          systemSituation: "",
+          crossSystemRefs: [],
+          omittedSlots: [],
           whatData: {
             summary: "",
+            knowledgePoints: [],
             readings: [],
             readingQuestions: [],
             readingBridges: [],

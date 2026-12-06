@@ -85,6 +85,8 @@ const NON_TEXT_KEYS = new Set([
   "color", "spineColor", "place", "categoryId", "semanticType", "role", "severity", "cardTags", "compositeShapes",
   "confidenceBefore", "confidenceAfter", "confidence", "shapeConfidence", "occurrenceCount", "order", "orderInShelf", "x", "y",
   "z", "yaw", "yawDeg", "width", "height", "rotation", "zIndex", "locked", "isLocked", "isHidden",
+  "paperModelVersion", "field", "contentRef", "number", "targetKind", "sourceField", "state",
+  "statusTag", "isMethodInquiry", "logType", "readingRefIds", "slot",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -849,6 +851,10 @@ export function humanizeCollaborativeTextPath(path: string): string {
     closedBookDraft: "閉卷草稿", question: "問題", answer: "回答", description: "描述", rationale: "理由",
     label: "標籤", action: "動作", source: "來源", cue: "提示", check: "檢查", conflict: "衝突",
     explanation: "說明", note: "備註", text: "文字", name: "名稱", trigger: "觸發條件", capability: "能力",
+    systemSituation: "系統情境", opening: "輸出開頭一段", failureMode: "失效模式", statusNote: "地位補充",
+    organization: "整理", targetSystemTitle: "引用系統名稱", targetItemLabel: "引用項目名稱",
+    sourceSubSlot: "來源子欄", reason: "省略理由", oldContent: "舊理解", newContent: "新理解",
+    connectionToPrevious: "承接上一段",
   };
   return labels[field] ?? field.replace(/([a-z])([A-Z])/g, "$1 $2");
 }

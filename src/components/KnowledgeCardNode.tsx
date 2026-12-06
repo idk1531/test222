@@ -6,15 +6,25 @@ import { Maximize2, Eye, Palette } from "lucide-react";
 import { resolveFont } from "@/lib/fonts";
 import { runFourPointCheckOnCard, STATUS_COMPILED, STATUS_UNCOMPILED } from "@/lib/inspect";
 import { SHAPE_DEFS } from "./ShapeClassifier";
-import type { CardPaperRecord, InquiryGroup } from "@/lib/cardPapers";
+import type {
+  CardPaperRecord,
+  CrossSystemRef,
+  InquiryGroup,
+  KnowledgePointItem,
+  OutputEntryRef,
+} from "@/lib/cardPapers";
 
-/** v7：WHAT·讀法條目（取用知識的方式，以「有沒有某個問題換此讀法就變容易」界定） */
+/** v7/v10：WHAT·讀法條目（← 探究.輸出條目，探究引用某個知識點） */
 export interface ReadingItem {
   id: string;
   name: string;               // 例：「讀法1：總和÷個數」
   description: string;        // 讀法具體表述
   linkedPerspective?: string; // 可選：配對的視角（例：「可配視角：天平支點」）
   onlyForUnderstanding?: boolean; // 沒被任何 APPLY 分支用到時，標「僅理解用」
+  /** v10：來源探究輸出條目（探究須引用某個知識點） */
+  sourceRef?: OutputEntryRef;
+  /** v10：來源探究所引用的 WHAT.知識點 ID */
+  targetKnowledgePointId?: string;
 }
 
 /** v7：問題×讀法表的單格內容 */
@@ -52,10 +62,16 @@ export interface CardData {
   title: string;
   domain: string;
   granularity: string;
-  /** v9：一個工作區的卡片集合構成知識系統；本卡由欄位紙實例組成。 */
-  paperModelVersion?: 9;
+  /** v10：每筆紀錄＝一個知識系統（＝一個主題，指一項知識）；由欄位紙實例組成。 */
+  paperModelVersion?: 9 | 10;
+  /** v10：頂層情境（系統情境），供探究引用。 */
+  systemSituation?: string;
+  /** v10：可有多個、平等的探究組。 */
   inquiries?: InquiryGroup[];
+  /** v10：卡頭目錄索引的欄位紙實例。 */
   papers?: CardPaperRecord[];
+  /** v10：跨系統引用（任何欄位 → 別的系統的 讀法｜視角｜輸出條目）與〔未建〕引用。 */
+  crossSystemRefs?: CrossSystemRef[];
   backgroundDescription?: string;
   cardFont?: string;
   pageMode?: "single" | "paged";
@@ -133,7 +149,9 @@ export interface CardData {
   skillType?: "通用技巧" | "一次性結論";
   whatData?: {
     summary: string;
-    /** v7 新增：WHAT 的第一個子節點「讀法」（問題×讀法表＋讀法之間的橋＋機械檢查） */
+    /** v10：WHAT.知識點 ← 探究.輸出條目（探究引用系統情境，且作者選擇收） */
+    knowledgePoints?: KnowledgePointItem[];
+    /** v7/v10：WHAT.讀法 ← 探究.輸出條目（探究引用某個知識點） */
     readings?: ReadingItem[];
     readingQuestions?: ReadingMatrixQuestion[];
     readingBridges?: ReadingBridge[];
@@ -142,11 +160,11 @@ export interface CardData {
     /** v7：若此卡為保留 v6 寫法的對照示範卡（如勒沙特列原理），明確標註 */
     v6DemoPreservedNote?: string;
     /**
-     * v4/v6/v7：多視角理解（自由命名，下限 3 個）
-     * v6 新增：借鏡視角 `[借鏡視角:標題]` ＋ 外部工具視角寫作規則（(1)顯式對應表 (2)可獨立核對的具體事實）
-     * v7 新增：視角與讀法是兩條獨立的軸（4 種組合：是視角且是讀法 / 是視角不是讀法 / 是讀法不是視角 / 兩者都不是）
+     * v4/v6/v7/v10：WHAT.視角 ← 探究.輸出條目（探究引用某個知識點）
      */
     perspectives: Array<{
+      /** v10：穩定 ID，供跨系統引用指向此視角 */
+      id?: string;
       code: string;
       label: string;
       content: string;
@@ -155,6 +173,10 @@ export interface CardData {
       derivedFact?: string;            // v6 (2) 用對應表導出一個讀者能獨立核對對錯的具體事實
       isAlsoReading?: boolean;         // v7 視角×讀法獨立軸：此視角是否同時也是讀法（有題因此變容易）
       linkedReadingId?: string;        // 若同時為讀法，對應哪個讀法 ID
+      /** v10：來源探究輸出條目（探究須引用某個知識點） */
+      sourceRef?: OutputEntryRef;
+      /** v10：來源探究所引用的 WHAT.知識點 ID */
+      targetKnowledgePointId?: string;
     }>;
     /** v6：若真的想不出借鏡視角，須在視角段落末尾老實註明「已嘗試尋找借鏡視角，未找到」 */
     mirrorPerspectiveTriedNote?: string;
@@ -229,8 +251,10 @@ export interface CardData {
       twoStageTransform?: string;
       /** v6/v7：來源標籤 `[源:___]` */
       source?: string;
+      /** v10：CHECK ← 探究.輸出條目的失效模式 */
+      failureModeSourceRef?: OutputEntryRef;
     }>;
-    /** 分支（可巢狀）；每個分支可帶自己的區域性 CHECK、兩段式構造與來源標籤 `[源:WHAT-讀法n]` 等 */
+    /** 分支（可巢狀）；v10：← 探究.輸出條目（方法型探究），且 ──→ 引用 WHAT.讀法 */
     branches?: Array<{
       id: string;
       title: string;
@@ -240,6 +264,10 @@ export interface CardData {
       constructionAction?: string;
       /** v6/v7：來源標籤，如 `[源:WHAT-讀法1]`、`[源:定義]`、`[源:WHY-推導①]`、`[源:WHAT-視角1]` */
       source?: string;
+      /** v10：來源方法型探究輸出條目 */
+      sourceRef?: OutputEntryRef;
+      /** v10：分支 ──→ 引用 WHAT.讀法 IDs */
+      readingRefIds?: string[];
       checks?: Array<{
         id: string;
         cue: string;
@@ -247,17 +275,21 @@ export interface CardData {
         keywords?: string[];
         twoStageTransform?: string;
         source?: string;
+        /** v10：CHECK ← 探究.輸出條目的失效模式 */
+        failureModeSourceRef?: OutputEntryRef;
       }>;
       /** 子分支（可巢狀，結構同上） */
       branches?: Array<any>;
     }>;
-    /** CAN · 下游解鎖——v5 起不綁定[通用技巧]/[一次性結論]，只問下游有沒有解鎖原本做不到的具體問題 */
+    /** CAN · 下游解鎖；v10：← 探究.輸出條目（方法型探究） */
     can?: Array<{
       id: string;
       trigger: string;
       capability: string;
       /** v6/v7：來源標籤 `[源:___]` */
       source?: string;
+      /** v10：來源方法型探究輸出條目 */
+      sourceRef?: OutputEntryRef;
     }>;
     status: "compiled" | "uncompiled";
     testNotes?: string;

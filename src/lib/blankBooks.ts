@@ -99,18 +99,28 @@ const NON_WRITING_FIELDS = new Set([
   "color", "spineColor", "shapeHex", "spineHex", "x", "y", "z", "yawDeg",
   "order", "confidenceBefore", "confidenceAfter", "occurrenceCount", "accepted",
   "declaredLevel", "autoSuggestedLevel", "autoRationale", "lastTestedAt",
+  "paperModelVersion", "field", "contentRef", "number", "inquiryId", "targetKind",
+  "sourceField", "state", "statusTag", "isMethodInquiry", "logType", "readingRefIds",
+  "slot", "targetSystemId", "targetInquiryId", "targetItemId", "knowledgePointId",
+  "entryId", "sourceInquiryId", "targetKnowledgePointId",
 ]);
 
 function containsWrittenString(value: unknown, field = ""): boolean {
   if (NON_WRITING_FIELDS.has(field) || field.startsWith("__")) return false;
   if (typeof value === "string") return value.trim().length > 0;
   if (Array.isArray(value)) {
-    if (field === "cardTags" || field === "compositeShapes" || field === "sourceCardIds") return false;
+    if (field === "cardTags" || field === "compositeShapes" || field === "sourceCardIds" || field === "readingRefIds") return false;
     return value.some((entry) => containsWrittenString(entry, field));
   }
   if (typeof value !== "object" || value === null) return false;
   return Object.entries(value as Record<string, unknown>)
-    .some(([key, entry]) => containsWrittenString(entry, key));
+    .some(([key, entry]) => {
+      // Skip default untouched inquiry title ("探究 1") when checking blank drafts.
+      if (field === "inquiries" && key === "title" && typeof entry === "string" && /^探究\s+\d+$/.test(entry.trim())) {
+        return false;
+      }
+      return containsWrittenString(entry, key);
+    });
 }
 
 /** Metadata selections alone do not count; any non-empty user-authored card text does. */

@@ -318,7 +318,7 @@ export function V6PageFooter({
         opacity: 0.85,
       }}
     >
-      理科筆記紙面 · v9 欄位紙模型 · A4/B5方格紙 · {note}
+      理科筆記紙面 · v10 知識系統欄位紙 · A4/B5方格紙 · {note}
     </div>
   );
 }

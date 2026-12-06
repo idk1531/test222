@@ -18,7 +18,8 @@ import {
 } from "./CardPaperSections";
 import { CardPaperV9Page, cardPaperTitle } from "./CardPaperV9";
 import { createEmptyInquiry, ensureCardPaperModel, formatPaperNumber } from "@/lib/cardPapers";
-import type { CardPaperRecord } from "@/lib/cardPapers";
+import type { CardPaperRecord, InquiryContextRef } from "@/lib/cardPapers";
+import { UnbuiltRefsManager } from "./CrossSystemRefsPanel";
 import { CardEditContext } from "./CardPaperEditor";
 import { useCollaboration } from "@/components/CollaborationProvider";
 import {
@@ -43,6 +44,7 @@ interface CardDetailModalProps {
   onSave: (updatedCard: CardData) => void;
   onRunAudit: (card: CardData) => void;
   onExpansionTest: (card: CardData) => void;
+  onOpenSystem?: (cardId: string) => void;
   fontFamily?: string;
   initialMode?: "preview" | "edit" | "paper-edit" | "paper-preview" | "form";
 }
@@ -110,6 +112,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
   onSave,
   onRunAudit,
   onExpansionTest,
+  onOpenSystem,
   fontFamily = "quicksand",
   initialMode = "paper-edit",
 }) => {
@@ -143,8 +146,8 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
   const [activePage, setActivePage] = useState(0);
   const [showFontMenu, setShowFontMenu] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    "basic" | "inquiries" | "what" | "why" | "how" | "origin" | "epistemology" | "diagnostics"
-  >("basic");
+    "situation" | "inquiries" | "what" | "how" | "xrefs" | "diagnostics" | "basic" | "why" | "origin" | "epistemology"
+  >("inquiries");
 
   const isDirty = JSON.stringify(formData) !== JSON.stringify(card);
 
@@ -175,9 +178,6 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
   // v4 思維動作庫：同一標籤在「不同知識點」出現 ≥3 次才够格（同卡多處只算 1 次）
   const wsState = useWorkspaceState();
   const allCards = wsState.cards as any[];
-  const wsRelations = (wsState.relations as any[]) || [];
-  const wsLogs = (wsState.processLogs as any[]) || [];
-  const wsTitles: Record<string, string> = Object.fromEntries(allCards.map((c: any) => [c.id, c.title]));
   const patternLib = (() => {
     const map = new Map<string, { count: number; cards: string[]; questions: string[] }>();
     const bump = (key: string, title: string, question?: string) => {
@@ -508,38 +508,88 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
     </div>
   );
 
-  /** v9：分頁數量依欄位紙索引動態建立，不再固定為舊版七頁。 */
+  /** v10：知識系統欄位紙動態索引（卡頭＋系統情境＋N×探究5紙＋WHAT＋APPLY＋診斷標籤）。 */
   const paperRecords = formData.papers || [];
   const inquiries = formData.inquiries || [];
 
-  const handleNavigatePaper = (paperId: string) => {
+  const handleNavigatePaper = (paperId: string, sectionId?: string) => {
     const targetIndex = paperRecords.findIndex((paper) => paper.id === paperId);
     if (targetIndex < 0) return;
-    if (pageMode === "single") {
-      const target = document.getElementById(`paper-${paperId}`);
-      if (target) {
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
-        return;
+    if (mode === "form") {
+      setMode("paper-edit");
+    }
+    const scrollToTarget = () => {
+      if (sectionId) {
+        const el = document.getElementById(sectionId);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "start" });
+          return;
+        }
       }
+      const paperEl = document.getElementById(`paper-${paperId}`);
+      if (paperEl) {
+        paperEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+    if (pageMode === "single" && mode !== "form") {
+      scrollToTarget();
+      return;
     }
     setPageMode("paged");
     setActivePage(targetIndex);
+    if (sectionId) {
+      window.setTimeout(scrollToTarget, 60);
+    }
   };
 
-  const handleAddInquiry = () => {
+  const handleAddInquiry = (options?: {
+    contextRef?: Partial<InquiryContextRef>;
+    isMethodInquiry?: boolean;
+  }) => {
     const nextIndex = inquiries.length + 1;
-    const nextInquiry = createEmptyInquiry(nextIndex);
+    const nextInquiry = createEmptyInquiry(nextIndex, undefined, options);
+    const nextCard = ensureCardPaperModel({
+      ...formDataRef.current,
+      inquiries: [...inquiries, nextInquiry],
+    } as any) as CardData;
     patch({ inquiries: [...inquiries, nextInquiry] });
-    // Paper order: head, five sheets per existing exploration, then the new group's situation.
-    setActivePage(1 + inquiries.length * 5);
+    const targetIdx = (nextCard.papers || []).findIndex(
+      (p) => p.field === "inquiry-context-ref" && p.inquiryId === nextInquiry.id,
+    );
+    setActivePage(targetIdx >= 0 ? targetIdx : 2 + inquiries.length * 5);
     setPageMode("paged");
+    if (mode === "form") setActiveTab("inquiries");
   };
 
   const handleRemoveInquiry = (inquiryId: string) => {
-    if (inquiries.length <= 1 || !window.confirm("確定刪除此探究組？其五張欄位紙與內容會一併移除。")) return;
-    patch({ inquiries: inquiries.filter((inquiry) => inquiry.id !== inquiryId) });
+    if (
+      inquiries.length <= 1 ||
+      !window.confirm(
+        "確定刪除此探究？其五張欄位紙（引用情境／推演與思路／整理／輸出／過程日誌）與發出的跨系統引用會一併移除。",
+      )
+    ) {
+      return;
+    }
+    patch({
+      inquiries: inquiries.filter((inquiry) => inquiry.id !== inquiryId),
+      crossSystemRefs: (formData.crossSystemRefs || []).filter(
+        (ref) => ref.sourceInquiryId !== inquiryId,
+      ),
+    });
     setActivePage(0);
   };
+
+  const handleOpenOtherSystem = onOpenSystem
+    ? (targetCardId: string) => {
+        if (targetCardId === formData.id) return;
+        if (isDirty) {
+          if (window.confirm("目前知識系統有尚未儲存的變更；要先儲存再跳轉嗎？\n（按「取消」將直接跳轉並放棄未儲存變更）")) {
+            onSave(formData);
+          }
+        }
+        onOpenSystem(targetCardId);
+      }
+    : undefined;
 
   const PAGES: Array<{
     key: string;
@@ -556,14 +606,13 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
         paper={paper}
         pageNumber={`${index + 1}/${paperRecords.length}`}
         papers={paperRecords}
+        allCards={allCards}
         theme={cardTheme}
         font={ff}
-        relations={wsRelations}
-        cardTitles={wsTitles}
-        processLogs={wsLogs}
         onNavigatePaper={handleNavigatePaper}
         onAddInquiry={handleAddInquiry}
         onRemoveInquiry={handleRemoveInquiry}
+        onOpenSystem={handleOpenOtherSystem}
       />
     ),
   }));
@@ -871,7 +920,7 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
             {/* 紙張渲染區 */}
             <div className="flex-1 overflow-y-auto overflow-x-hidden p-2 sm:p-6 bg-slate-200/60">
               {pageMode === "single" ? (
-                // —— 一頁式：依 v9 紙目錄連續呈現所有欄位紙 ——
+                // —— 一頁式：依 v10 卡頭目錄連續呈現所有欄位紙 ——
                 <div className="flex justify-center items-start max-w-[880px] mx-auto">
                   <div
                     className={`flex-1 w-full max-w-[794px] shadow-xl rounded-sm px-4 py-6 sm:px-12 sm:py-10 transition-all border ${cardTheme.paperBg.toLowerCase() === "#080808" ? "paper-theme-black-gold" : ""}`}
@@ -920,14 +969,16 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
 
   // ============ 進階表單模式 ============
   const TABS = [
-    { key: "basic", label: "基本 · v8 舊欄位備援" },
-    { key: "inquiries", label: "探究組（v9）" },
-    { key: "what", label: "WHAT" },
-    { key: "why", label: "WHY · v8 備援" },
-    { key: "how", label: "HOW（CHECK/分支/CAN）" },
-    { key: "origin", label: "ORIGIN" },
-    { key: "epistemology", label: "認識論 ⊢" },
+    { key: "situation", label: "情境（系統情境）" },
+    { key: "inquiries", label: `探究（${inquiries.length}）` },
+    { key: "what", label: "WHAT（知識點／讀法／視角）" },
+    { key: "how", label: "APPLY（CHECK／分支／CAN）" },
+    { key: "xrefs", label: `跨系統引用（${(formData.crossSystemRefs || []).length}）` },
     { key: "diagnostics", label: "診斷 Bloom×SOLO" },
+    { key: "basic", label: "基本 · 舊欄位備援" },
+    { key: "why", label: "WHY · 舊備援" },
+    { key: "origin", label: "ORIGIN · 舊" },
+    { key: "epistemology", label: "認識論 ⊢ · 舊" },
   ] as const;
 
   return (
@@ -943,8 +994,8 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
       <div className="modal-frame bg-white sm:rounded-xl shadow-2xl w-full h-full sm:h-auto sm:max-w-4xl sm:max-h-[94vh] flex flex-col overflow-hidden safe-top safe-bottom">
         {Toolbar}
 
-        <div className="mx-3 mt-2 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[10px] leading-relaxed text-amber-900">
-          v9 正式欄位請在「探究組（v9）」與紙上編輯模式維護；基本／WHY 頁籤中的舊欄位只為相容與保留資料。探究紙組重複及附錄 D.5 第二組其他事項仍待確認。
+        <div className="mx-3 mt-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[10px] leading-relaxed text-slate-700">
+          v10 知識系統正式欄位（卡頭／情境／探究／WHAT／APPLY／診斷標籤／跨系統引用）皆可在「紙上編輯」或下方分頁直接維護；標註「舊」的分頁僅保留舊版遷移資料。
         </div>
 
         <div className="flex border-b border-slate-200 bg-slate-50 text-xs px-3 overflow-x-auto no-scrollbar" style={{ fontFamily: UI }}>
@@ -964,6 +1015,109 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 text-xs text-slate-800" style={{ fontFamily: UI }}>
+          {activeTab === "situation" && (
+            <CardEditContext.Provider value={{
+              editable: true,
+              patch,
+              card: formData,
+              resolveTextFieldPath,
+              remoteTextPresence: remoteEditingPresence,
+            }}>
+              <div className="space-y-4">
+                {PAGES.filter((page) => page.paper.field === "system-situation").map((page) => (
+                  <section key={page.key} className="rounded-lg border border-slate-200 bg-slate-50 p-3 sm:p-4">
+                    {page.render()}
+                  </section>
+                ))}
+              </div>
+            </CardEditContext.Provider>
+          )}
+
+          {activeTab === "xrefs" && (
+            <CardEditContext.Provider value={{
+              editable: true,
+              patch,
+              card: formData,
+              resolveTextFieldPath,
+              remoteTextPresence: remoteEditingPresence,
+            }}>
+              <div className="space-y-4">
+                <UnbuiltRefsManager
+                  card={formData}
+                  papers={paperRecords}
+                  allCards={allCards}
+                  theme={cardTheme}
+                  onNavigatePaper={(pid) => handleNavigatePaper(pid)}
+                />
+                <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+                  <div className="font-bold text-slate-900">
+                    本系統全部跨系統引用（{(formData.crossSystemRefs || []).length}）
+                  </div>
+                  {(formData.crossSystemRefs || []).length === 0 ? (
+                    <p className="text-[11px] text-slate-500 italic">
+                      尚無跨系統引用；可在任一張欄位紙底部的「跨系統引用」面板新增（指向別的系統的讀法｜視角｜輸出條目，或建立〔未建〕占位）。
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {(formData.crossSystemRefs || []).map((ref) => (
+                        <div
+                          key={ref.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px]"
+                        >
+                          <div className="space-y-0.5">
+                            <div className="font-semibold text-slate-800">
+                              {ref.state === "unbuilt" ? (
+                                <span className="text-amber-800">
+                                  〔未建〕{ref.targetSystemTitle} · {ref.targetItemLabel}
+                                </span>
+                              ) : (
+                                <span>
+                                  {allCards.find((c) => c.id === ref.targetSystemId)?.title || ref.targetSystemId}
+                                  {" · "}
+                                  {ref.targetKind === "reading"
+                                    ? "讀法"
+                                    : ref.targetKind === "perspective"
+                                      ? "視角"
+                                      : "輸出條目"}
+                                </span>
+                              )}
+                            </div>
+                            {ref.note && <div className="text-[10px] text-slate-500">{ref.note}</div>}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {ref.state === "linked" && ref.targetSystemId && handleOpenOtherSystem && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenOtherSystem(ref.targetSystemId!)}
+                                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[10px] font-semibold hover:bg-slate-100"
+                              >
+                                開啟系統 →
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                patch({
+                                  crossSystemRefs: (formData.crossSystemRefs || []).filter(
+                                    (r) => r.id !== ref.id,
+                                  ),
+                                })
+                              }
+                              className="p-0.5 text-slate-400 hover:text-rose-600"
+                              title="移除引用"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </CardEditContext.Provider>
+          )}
+
           {activeTab === "inquiries" && (
             <CardEditContext.Provider value={{
               editable: true,
@@ -973,15 +1127,19 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
               remoteTextPresence: remoteEditingPresence,
             }}>
               <div className="space-y-4">
-                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-950">
-                  <div className="font-bold">探究組：同層、可重複的暫行編輯介面</div>
-                  <p className="mt-1">每組由情境、交替相連的思路／推演、選填整理、回收、輸出欄位紙組成。重複方式與附錄 D.5 第二組其他未決事項仍待確認，這裡不視為最終定案。</p>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] leading-relaxed text-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold">探究（可有多個，彼此平等）</div>
+                    <p className="mt-0.5 text-slate-600">
+                      每個探究包含：引用情境（系統情境｜某個知識點）、推演與思路、整理（選填）、輸出（開頭一段〔不被引用〕＋條目〔地位標籤、失效模式〕）、過程日誌。
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={handleAddInquiry}
-                    className="mt-2 inline-flex items-center gap-1 rounded border border-amber-400 bg-white px-2 py-1 font-semibold text-amber-900 hover:bg-amber-100"
+                    onClick={() => handleAddInquiry()}
+                    className="inline-flex items-center gap-1 rounded border border-slate-400 bg-white px-2.5 py-1 font-semibold text-slate-900 hover:bg-slate-100"
                   >
-                    <Plus className="h-3 w-3" /> 新增探究組（暫行）
+                    <Plus className="h-3 w-3" /> 新增探究
                   </button>
                 </div>
                 <div className="space-y-8">
@@ -1509,6 +1667,21 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
           {/* ===== WHAT ===== */}
           {activeTab === "what" && (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-700">
+                <span>
+                  v10 <b>WHAT</b> 包含「知識點（{formData.whatData?.knowledgePoints?.length || 0}）」、「讀法（{formData.whatData?.readings?.length || 0}）」、「視角（{formData.whatData?.perspectives?.length || 0}）」，皆支援從探究輸出條目直接收入。
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pid = paperRecords.find((p) => p.field === "what")?.id;
+                    if (pid) handleNavigatePaper(pid);
+                  }}
+                  className="rounded border border-slate-400 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-900 hover:bg-slate-100"
+                >
+                  前往 WHAT 欄位紙（含知識點與收入托盤）→
+                </button>
+              </div>
               <div>
                 <label className="font-bold text-slate-700 block mb-1">WHAT 概念本質（支援 LaTeX）</label>
                 <textarea
@@ -2586,9 +2759,24 @@ export const CardDetailModal: React.FC<CardDetailModalProps> = ({
             </div>
           )}
 
-          {/* ===== HOW（v5：CHECK 橫跨性前置關卡＋分支（可巢狀）＋CAN 下游解鎖；WHEN 已併入） ===== */}
+          {/* ===== APPLY / HOW（CHECK 橫跨性前置關卡＋分支（可巢狀、引用 WHAT.讀法）＋CAN 下游解鎖） ===== */}
           {activeTab === "how" && (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-700">
+                <span>
+                  v10 <b>APPLY</b> 包含「CHECK（← 失效模式）」、「分支（──→ 引用 WHAT.讀法）」與「CAN（← 方法型探究輸出條目）」。
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const pid = paperRecords.find((p) => p.field === "apply")?.id;
+                    if (pid) handleNavigatePaper(pid);
+                  }}
+                  className="rounded border border-slate-400 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-900 hover:bg-slate-100"
+                >
+                  前往 APPLY 欄位紙（含失效模式托盤與讀法引用）→
+                </button>
+              </div>
               <div className="flex items-center justify-between bg-slate-50 p-3 rounded-lg border border-slate-200">
                 <span className="font-bold text-slate-700">
                   編譯狀態：
