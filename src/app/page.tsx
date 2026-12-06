@@ -950,12 +950,17 @@ export default function WorkbenchPage() {
       {/* Card Detail Modal — 編輯模式進入 */}
       {detailCard && (
         <CardDetailModal
+          key={detailCard.id}
           card={detailCard}
           initialMode="edit"
           onClose={() => setDetailCard(null)}
           onSave={handleSaveCard}
           onRunAudit={(c) => setAuditCard(c)}
           onExpansionTest={(c) => setExpansionCard(c)}
+          onOpenSystem={(cardId) => {
+            const target = cards.find((c) => c.id === cardId);
+            if (target) setDetailCard(target);
+          }}
           fontFamily={selectedFont}
         />
       )}
@@ -963,12 +968,17 @@ export default function WorkbenchPage() {
       {/* Card Preview Modal — 預覽模式進入（同一元件，可即時切換） */}
       {previewCard && (
         <CardDetailModal
+          key={previewCard.id}
           card={previewCard}
           initialMode="preview"
           onClose={() => setPreviewCard(null)}
           onSave={handleSaveCard}
           onRunAudit={(c) => setAuditCard(c)}
           onExpansionTest={(c) => setExpansionCard(c)}
+          onOpenSystem={(cardId) => {
+            const target = cards.find((c) => c.id === cardId);
+            if (target) setPreviewCard(target);
+          }}
           fontFamily={selectedFont}
         />
       )}

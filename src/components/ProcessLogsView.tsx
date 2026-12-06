@@ -83,6 +83,38 @@ export const ProcessLogsView: React.FC<ProcessLogsViewProps> = ({
     }
   };
 
+  // 彙整各知識系統「探究.過程日誌」與工作區層級舊日誌（依 id 去重，以探究內記錄優先）
+  const mergedLogs: Array<ProcessLogData & { inquiryTitle?: string }> = React.useMemo(() => {
+    const byId = new Map<string, ProcessLogData & { inquiryTitle?: string }>();
+    for (const c of cards) {
+      for (const inq of c.inquiries || []) {
+        for (const entry of inq.processLogs || []) {
+          if (!entry?.id) continue;
+          byId.set(entry.id, {
+            id: entry.id,
+            workspaceId: "",
+            cardId: c.id,
+            inquiryTitle: inq.title,
+            logType: entry.logType,
+            title: entry.title,
+            oldContent: entry.oldContent,
+            newContent: entry.newContent,
+            explanation: entry.explanation,
+            createdAt: entry.createdAt,
+          });
+        }
+      }
+    }
+    for (const log of processLogs) {
+      if (!byId.has(log.id)) {
+        byId.set(log.id, log);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) =>
+      (b.createdAt || "").localeCompare(a.createdAt || ""),
+    );
+  }, [cards, processLogs]);
+
   return (
     <div className="flex flex-col h-full bg-slate-50 text-xs overflow-hidden">
       {/* Header */}
@@ -90,10 +122,12 @@ export const ProcessLogsView: React.FC<ProcessLogsViewProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <History className="w-5 h-5 text-indigo-600" />
-            <h3 className="font-bold text-slate-900 text-sm">認知演化歷史與過程日志</h3>
+            <h3 className="font-bold text-slate-900 text-sm">
+              認知演化歷史與過程日誌（{mergedLogs.length} 筆）
+            </h3>
           </div>
           <p className="text-slate-500 text-[11px] mt-0.5">
-            日誌不是一般代碼版本控制，而是「理解如何發生演進的認知痕跡」。
+            自動彙整各知識系統「探究 → 過程日誌」與工作區記錄；日誌是理解如何演進的認知痕跡。
           </p>
         </div>
         <button
@@ -107,14 +141,14 @@ export const ProcessLogsView: React.FC<ProcessLogsViewProps> = ({
 
       {/* Logs Timeline */}
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-4xl mx-auto w-full space-y-4 sm:space-y-6">
-        {processLogs.length === 0 ? (
+        {mergedLogs.length === 0 ? (
           <div className="py-16 text-center text-slate-400">
             <History className="w-10 h-10 mx-auto text-slate-300 mb-2" />
             <p className="font-semibold text-slate-600">尚無認知演化歷史記錄</p>
-            <p className="text-[11px]">點擊右上角按鈕記錄第一次新舊認知衝突</p>
+            <p className="text-[11px]">點擊右上角按鈕或在任一探究的「過程日誌」紙上記錄</p>
           </div>
         ) : (
-          processLogs.map((log) => {
+          mergedLogs.map((log) => {
             const badge = getLogBadge(log.logType);
             const card = cards.find((c) => c.id === log.cardId);
 
@@ -123,15 +157,20 @@ export const ProcessLogsView: React.FC<ProcessLogsViewProps> = ({
                 key={log.id}
                 className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden p-5 space-y-3"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className={`px-2 py-0.5 rounded-full font-bold border text-xs ${badge.color}`}>
                       {badge.symbol}
                     </span>
                     <h4 className="font-bold text-slate-900 text-sm">{log.title}</h4>
                     {card && (
-                      <span className="text-[10px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
-                        關聯卡片: {card.title}
+                      <span className="text-[10px] text-slate-600 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+                        知識系統: {card.title}
+                      </span>
+                    )}
+                    {log.inquiryTitle && (
+                      <span className="text-[10px] text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200 font-semibold">
+                        {log.inquiryTitle}
                       </span>
                     )}
                   </div>

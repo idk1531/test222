@@ -285,9 +285,10 @@ console.log("④ 遷移補齊（模擬 v7.1 匯入）");
   check("遷移後補上保留分類", migrated.studyCategories.some((c: any) => c.id === UNCATEGORIZED_ID));
   check("舊卡內容不掉", migrated.cards.length === 2 && migrated.cards[0].title === "舊卡A");
   const migratedPaperCard = migrated.cards[0];
-  check("v9 建立欄位紙模型與目錄", migratedPaperCard.paperModelVersion === 9 && migratedPaperCard.papers.length === 11);
-  check("舊背景／構造／WHY 複製到首個探究且保留原欄位",
-    migratedPaperCard.inquiries[0].situation.includes("舊版情境") &&
+  check("v10 建立知識系統欄位紙模型與目錄", migratedPaperCard.paperModelVersion === 10 && migratedPaperCard.papers.length === 10);
+  check("舊背景／構造／WHY 遷移到系統情境與首個探究且保留原欄位",
+    migratedPaperCard.systemSituation.includes("舊版情境") &&
+    migratedPaperCard.inquiries[0].contextRef.kind === "system-situation" &&
     migratedPaperCard.inquiries[0].steps[0].content.includes("舊版構造思路") &&
     migratedPaperCard.inquiries[0].steps[1].content.includes("舊版 WHY 推導") &&
     migratedPaperCard.backgroundDescription === "舊版背景脈絡" &&
@@ -316,7 +317,7 @@ console.log("④ 遷移補齊（模擬 v7.1 匯入）");
 {
   const payload = getExportPayload();
   check("匯出含 studyCategories/studyBooks/studyLayout", !!payload.state.studyCategories && !!payload.state.studyBooks && !!payload.state.studyLayout);
-  check("schemaVersion = 9", payload.schemaVersion === 9);
+  check("schemaVersion = 10", payload.schemaVersion === 10);
 }
 
 console.log("-".repeat(50));

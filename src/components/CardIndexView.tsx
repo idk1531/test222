@@ -55,10 +55,10 @@ export const CardIndexView: React.FC<CardIndexViewProps> = ({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <BookOpen className="w-5 h-5 text-blue-600 flex-shrink-0" />
-            <h3 className="font-bold text-slate-900 text-sm truncate">知識系統 · 卡片總庫 ({cards.length} 張)</h3>
+            <h3 className="font-bold text-slate-900 text-sm truncate">知識系統總庫 ({cards.length} 個主題)</h3>
           </div>
           <span className="block text-[11px] text-slate-600 mt-1">
-            本工作區的卡片集合就是知識系統；開啟任一張卡即可查看 v9 卡頭目錄與欄位紙。
+            每個知識系統＝一個主題（一項知識），包含卡頭、系統情境、多組平等探究、WHAT、APPLY 與診斷標籤。
           </span>
         </div>
         <button
@@ -66,7 +66,7 @@ export const CardIndexView: React.FC<CardIndexViewProps> = ({
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold shadow-xs transition-colors flex-shrink-0"
         >
           <Plus className="w-4 h-4" />
-          <span className="hidden sm:inline">新建知識卡片</span>
+          <span className="hidden sm:inline">新建知識系統</span>
           <span className="sm:hidden">新建</span>
         </button>
       </div>
@@ -120,7 +120,7 @@ export const CardIndexView: React.FC<CardIndexViewProps> = ({
                     {card.granularity}
                   </span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                    v9 · {card.papers?.length || 11} 張紙
+                    v10 · {card.papers?.length || 10} 張紙
                   </span>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800 border border-blue-200 font-mono">
                     {card.reasoningShape === "COMPOSITE"
@@ -140,35 +140,50 @@ export const CardIndexView: React.FC<CardIndexViewProps> = ({
               </div>
 
               <h4 className="font-bold text-slate-900 text-base mb-1.5">{card.title}</h4>
-              <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">背景描述</div>
+              <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider mb-0.5">
+                情境（系統情境）
+              </div>
               <p className="text-slate-600 text-xs leading-relaxed line-clamp-3">
-                <MathText text={card.backgroundDescription || "（尚未填寫背景描述）"} />
+                <MathText
+                  text={
+                    card.systemSituation ||
+                    card.backgroundDescription ||
+                    "（尚未填寫系統情境）"
+                  }
+                />
               </p>
 
               {/* Slots pill preview */}
-              <div className="grid grid-cols-5 gap-1.5 mt-3 pt-3 border-t border-slate-100 text-center text-[10px] font-bold">
-                <div className="bg-slate-50 p-1.5 rounded text-slate-700 border">
-                  WHAT: {card.whatData?.perspectives?.length || 1} 視角
-                </div>
-                <div className="bg-blue-50 p-1.5 rounded text-blue-800 border border-blue-200">
-                  WHY: {card.whyData?.confidenceAfter}★
-                </div>
-                <div
-                  className={`p-1.5 rounded border ${
-                    card.howData?.status === "compiled"
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                      : "bg-amber-50 text-amber-800 border-amber-200"
-                  }`}
-                >
-                  HOW: {card.howData?.status === "compiled" ? "✓展" : "⋯"}
-                </div>
-                <div className="bg-slate-50 p-1.5 rounded text-slate-700 border">
-                  HOW·CHECK: {collectHowChecks(card).length} 項
-                </div>
-                <div className="bg-amber-50 p-1.5 rounded text-amber-900 border border-amber-200">
-                  ORIGIN: ↯
-                </div>
-              </div>
+              {(() => {
+                const unbuiltCount = (card.crossSystemRefs || []).filter(
+                  (r) => r.state === "unbuilt",
+                ).length;
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 mt-3 pt-3 border-t border-slate-100 text-center text-[10px] font-bold">
+                    <div className="bg-blue-50 p-1.5 rounded text-blue-800 border border-blue-200">
+                      探究: {card.inquiries?.length || 1} 組
+                    </div>
+                    <div className="bg-slate-50 p-1.5 rounded text-slate-700 border">
+                      知識點: {card.whatData?.knowledgePoints?.length || 0}
+                    </div>
+                    <div className="bg-slate-50 p-1.5 rounded text-slate-700 border">
+                      讀法/視角: {card.whatData?.readings?.length || 0}/{card.whatData?.perspectives?.length || 0}
+                    </div>
+                    <div className="bg-emerald-50 p-1.5 rounded text-emerald-800 border border-emerald-200">
+                      CHECK: {collectHowChecks(card).length} 項
+                    </div>
+                    <div
+                      className={`p-1.5 rounded border ${
+                        unbuiltCount > 0
+                          ? "bg-amber-50 text-amber-900 border-amber-300"
+                          : "bg-slate-50 text-slate-500 border-slate-200"
+                      }`}
+                    >
+                      〔未建〕: {unbuiltCount}
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Actions */}
@@ -206,8 +221,8 @@ export const CardIndexView: React.FC<CardIndexViewProps> = ({
                 <button
                   onClick={() => onOpenCardDetail(card)}
                   className="flex items-center gap-1 rounded px-1.5 py-1 text-blue-700 hover:bg-blue-50 font-semibold"
-                  title="開啟 v9 欄位紙編輯器與卡頭目錄"
-                  aria-label={`開啟 ${card.title} 的 v9 欄位紙編輯器`}
+                  title="開啟 v10 知識系統欄位紙編輯器與卡頭目錄"
+                  aria-label={`開啟 ${card.title} 的 v10 知識系統欄位紙編輯器`}
                 >
                   <Maximize2 className="w-4 h-4" />
                   <span>欄位紙</span>
